@@ -1,0 +1,15 @@
+{
+  "name": "starlight-falls-coop",
+  "version": "2.0.0",
+  "description": "30-player Fall Guys style co-op Santa gift delivery 3D WebSocket game",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
