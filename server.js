@@ -4,15 +4,17 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const QRCode = require('qrcode');
 const { WebSocketServer } = require('ws');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = __dirname;
+const MAX_TEAMS = 12;
+const MAX_PLAYERS = 60;
 
 // =========================================================================
 // 1. 공용 맵 설계도 (서버 물리 판정 & 클라이언트 3D 렌더링 100% 일치!)
-//    코스: z = 0m (출발 광장) -> z = 320m (산타 선물 배달 골인!)
-//    폭: x = -14m ~ +14m (최대 8팀이 나란히 달릴 수 있는 광폭 폴가이즈 코스)
+//    최대 12팀 (출발선 2줄 배치 지원!)
 // =========================================================================
 const TEAM_PALETTE = [
     { name: '레드 산타', color: '#e85d68', hex: 0xe85d68 },
@@ -22,7 +24,11 @@ const TEAM_PALETTE = [
     { name: '바이올렛 엘프', color: '#b07cf7', hex: 0xb07cf7 },
     { name: '코랄 썰매단', color: '#ff8c42', hex: 0xff8c42 },
     { name: '로즈 캔디단', color: '#f472b6', hex: 0xf472b6 },
-    { name: '라임 트리단', color: '#84cc16', hex: 0x84cc16 }
+    { name: '라임 트리단', color: '#84cc16', hex: 0x84cc16 },
+    { name: '틸 오로라단', color: '#14b8a6', hex: 0x14b8a6 },
+    { name: '사파이어 썰매단', color: '#3b82f6', hex: 0x3b82f6 },
+    { name: '앰버 종소리단', color: '#f59e0b', hex: 0xf59e0b },
+    { name: '베리 리본단', color: '#ec4899', hex: 0xec4899 }
 ];
 
 const SEAT_ROLES = ['P1', 'P2', 'P3', 'P4'];
@@ -31,8 +37,8 @@ const CTRL_KEYS = ['accel', 'left', 'right', 'reverse', 'jump', 'brake'];
 function createDefaultMapConfig() {
     // 5개 구역 · 폴가이즈 8대 장애물 유형 풀코스 (0m -> 338m 결승선, 336~368m 외곽 차단 결승 광장)
     const segments = [
-        // 1구역: 출발 광장 & 회전 캔디케인 바 (0 ~ 54m)
-        { id: 'seg_start', zStart: -6, zEnd: 54, halfWidth: 14, y: 0, zone: 1, style: 'start' },
+        // 1구역: 출발 광장 & 회전 캔디케인 바 (-8 ~ 54m, 최대 12팀 2줄 출발 지원)
+        { id: 'seg_start', zStart: -8, zEnd: 54, halfWidth: 14.5, y: 0, zone: 1, style: 'start' },
         // 2구역: 달려가는 사슴 & 왕복 선물 푸셔 벽 (54 ~ 124m)
         { id: 'seg_deer', zStart: 54, zEnd: 124, halfWidth: 12.5, y: 0, zone: 2, style: 'deer' },
         // 3구역: 솟아오르는 얼음 & 회전 리스 턴테이블 (124 ~ 194m)
@@ -53,11 +59,11 @@ function createDefaultMapConfig() {
     ];
 
     const checkpoints = [
-        { idx: 0, z: 6, label: '출발 광장', zone: 1 },
-        { idx: 1, z: 56, label: '2구역 · 사슴과 선물 벽', zone: 2 },
-        { idx: 2, z: 126, label: '3구역 · 얼음과 턴테이블', zone: 3 },
-        { idx: 3, z: 196, label: '4구역 · 끊어진 땅과 종', zone: 4 },
-        { idx: 4, z: 268, label: '5구역 · 별똥별 결승 질주', zone: 5 }
+        { idx: 0, z: 6, label: '출발', zone: 1 },
+        { idx: 1, z: 56, label: '2구간', zone: 2 },
+        { idx: 2, z: 126, label: '3구간', zone: 3 },
+        { idx: 3, z: 196, label: '4구간', zone: 4 },
+        { idx: 4, z: 268, label: '5구간', zone: 5 }
     ];
 
     // 워밍업 오너먼트 범퍼 기둥
@@ -138,7 +144,7 @@ function createDefaultMapConfig() {
 
     return {
         id: 'classic',
-        name: '눈꽃 장애물 질주',
+        name: '눈꽃 장애물',
         theme: 'classic',
         finishZ: 338,
         totalLength: 338,
@@ -147,11 +153,11 @@ function createDefaultMapConfig() {
         starTriggerZ: 240,
         finishBounds: { zStart: 336, zMax: 365.5, xMax: 13.5 },
         zones: [
-            { num: 1, name: '출발 광장', minZ: 0, maxZ: 54, color: '#1e6b4b' },
+            { num: 1, name: '출발', minZ: 0, maxZ: 54, color: '#1e6b4b' },
             { num: 2, name: '사슴과 선물 벽', minZ: 54, maxZ: 124, color: '#c82333' },
             { num: 3, name: '얼음과 턴테이블', minZ: 124, maxZ: 194, color: '#2b7ea1' },
             { num: 4, name: '끊어진 땅과 종', minZ: 194, maxZ: 266, color: '#b7791f' },
-            { num: 5, name: '별똥별 파이널', minZ: 266, maxZ: 368, color: '#8f2d56' }
+            { num: 5, name: '별똥별 구간', minZ: 266, maxZ: 368, color: '#8f2d56' }
         ],
         segments,
         checkpoints,
@@ -172,8 +178,8 @@ function createDefaultMapConfig() {
 // =========================================================================
 function createZigZagMapConfig() {
     const segments = [
-        // 1구역: 설산 출발 광장 (-6 ~ 42m)
-        { id: 'z_start', zStart: -6, zEnd: 42, xCenter: 0, halfWidth: 14, y: 0, zone: 1, style: 'start' },
+        // 1구역: 설산 출발 광장 (-8 ~ 42m, 최대 12팀 2줄 출발 지원)
+        { id: 'z_start', zStart: -8, zEnd: 42, xCenter: 0, halfWidth: 14.5, y: 0, zone: 1, style: 'start' },
         // 2구역: 양갈래 갈림길 (좌측 안전/푸셔 루트 vs 우측 고속 부스터 루트 · 중앙 협곡 개방!)
         { id: 'z_fork_l', zStart: 42, zEnd: 112, xCenter: -9.0, halfWidth: 5.6, y: 0, zone: 2, style: 'deer' },
         { id: 'z_fork_r', zStart: 42, zEnd: 112, xCenter: 9.0, halfWidth: 5.6, y: 0, zone: 2, style: 'ice' },
@@ -276,7 +282,7 @@ function createZigZagMapConfig() {
 
     return {
         id: 'zigzag',
-        name: '지그재그 설산 코스',
+        name: '지그재그 설산',
         theme: 'alpine',
         finishZ: 328,
         totalLength: 328,
@@ -305,9 +311,309 @@ function createZigZagMapConfig() {
     };
 }
 
+// =========================================================================
+// 1-C. 맵 3: 눈사태 급경사 코스 (700m · 1.5배 광폭 42m · 점프로 못 넘는 초대형 구멍!)
+// =========================================================================
+function createDownhillMapConfig() {
+    // 폭 1.5배 확대 (halfWidth 21, 전체 42m) · y = 84m -> 0m (700m) · 구간별 테마 차별화
+    const segments = [
+        // 1구간: 정상 눈밭 출발 -> 1차 설원 슬로프
+        { id: 'dh_start',   zStart: -8,  zEnd: 18,  halfWidth: 21.0, xCenter: 0, y: 84,   yStart: 84,   yEnd: 84,   zone: 1, style: 'start' },
+        { id: 'dh_slope1',  zStart: 18,  zEnd: 136, halfWidth: 21.0, xCenter: 0, y: 75,   yStart: 84,   yEnd: 66,   zone: 1, style: 'start' },
+
+        // 2구간: 얼음 터널 빙판 슬로프
+        { id: 'dh_flat1',   zStart: 136, zEnd: 148, halfWidth: 21.0, xCenter: 0, y: 66,   yStart: 66,   yEnd: 66,   zone: 2, style: 'ice' },
+        { id: 'dh_slope2',  zStart: 148, zEnd: 286, halfWidth: 21.0, xCenter: 0, y: 56,   yStart: 66,   yEnd: 46,   zone: 2, style: 'ice' },
+
+        // 3구간: 절벽 계단 다리 존
+        { id: 'dh_ledgeA',  zStart: 286, zEnd: 334, halfWidth: 20.5, xCenter: 0, y: 43.5, yStart: 46,   yEnd: 41,   zone: 3, style: 'gap' },
+        { id: 'dh_ledgeB',  zStart: 341, zEnd: 386, halfWidth: 20.5, xCenter: 0, y: 34.5, yStart: 37,   yEnd: 32,   zone: 3, style: 'gap' },
+        { id: 'dh_ledgeC',  zStart: 393, zEnd: 438, halfWidth: 20.5, xCenter: 0, y: 27.2, yStart: 28.5, yEnd: 26,   zone: 3, style: 'gap' },
+
+        // 4구간: 노을빛 산골 마을 슬로프
+        { id: 'dh_flat3',   zStart: 438, zEnd: 450, halfWidth: 21.0, xCenter: 0, y: 26,   yStart: 26,   yEnd: 26,   zone: 4, style: 'star' },
+        { id: 'dh_slope4',  zStart: 450, zEnd: 596, halfWidth: 21.0, xCenter: 0, y: 16,   yStart: 26,   yEnd: 6,    zone: 4, style: 'star' },
+
+        // 5구간: 크리스마스 광장 진입 & 결승 (700m)
+        { id: 'dh_flat4',   zStart: 596, zEnd: 608, halfWidth: 21.0, xCenter: 0, y: 6,    yStart: 6,    yEnd: 6,    zone: 5, style: 'deer' },
+        { id: 'dh_slope5',  zStart: 608, zEnd: 698, halfWidth: 20.5, xCenter: 0, y: 3,    yStart: 6,    yEnd: 0,    zone: 5, style: 'deer' },
+        { id: 'dh_finish',  zStart: 698, zEnd: 732, halfWidth: 21.0, xCenter: 0, y: 0,    yStart: 0,    yEnd: 0,    zone: 5, style: 'finish' }
+    ];
+
+    // 일반 넓은 구멍 + 앞뒤 길이가 28~32m에 달해 점프로는 절대 넘을 수 없는 초대형 페이크 구멍들!
+    const holes = [
+        // 1구간: 중앙 넓은 구멍 -> 좌/우 30m 초대형 점프불가 구멍!
+        { x: 0.0,   z: 36,  halfW: 11.5, halfL: 6.5 },
+        { x: -7.5,  z: 70,  halfW: 12.5, halfL: 15.0 },
+        { x: 7.5,   z: 112, halfW: 12.5, halfL: 15.0 },
+        // 2구간: 양옆 구멍(중앙 통과) -> 중앙 32m 초대형 구멍 -> 좌/우 교차 초대형 구멍
+        { x: -13.0, z: 166, halfW: 7.2,  halfL: 7.0 },
+        { x: 13.0,  z: 166, halfW: 7.2,  halfL: 7.0 },
+        { x: 0.0,   z: 204, halfW: 13.0, halfL: 15.5 },
+        { x: -7.0,  z: 244, halfW: 12.5, halfL: 14.5 },
+        { x: 8.0,   z: 272, halfW: 11.5, halfL: 9.0 },
+        // 3구간 계단 절벽 착지 구멍
+        { x: 0.0,   z: 312, halfW: 12.0, halfL: 11.0 },
+        { x: -7.0,  z: 364, halfW: 12.0, halfL: 13.5 },
+        { x: 0.0,   z: 416, halfW: 12.5, halfL: 14.5 },
+        // 4구간 고속 초대형 구멍 지그재그
+        { x: -13.0, z: 468, halfW: 7.4,  halfL: 7.5 },
+        { x: 13.0,  z: 468, halfW: 7.4,  halfL: 7.5 },
+        { x: 0.0,   z: 504, halfW: 13.0, halfL: 15.5 },
+        { x: 7.5,   z: 546, halfW: 12.5, halfL: 15.0 },
+        { x: -7.5,  z: 578, halfW: 12.0, halfL: 11.0 },
+        // 5구간: 큰 구멍 2곳
+        { x: -7.0,  z: 630, halfW: 12.5, halfL: 15.0 },
+        { x: 7.0,   z: 672, halfW: 12.5, halfL: 15.0 }
+    ];
+
+    // 큰 구멍 한가운데 지름길 부스터 발판 (실력이 있다면 연속 점프로 가로질러 가속 돌파!)
+    const holePads = [
+        { x: -7.5, z: 70,  halfW: 2.6, halfL: 3.6, boost: 23.5 },
+        { x: 7.5,  z: 112, halfW: 2.6, halfL: 3.6, boost: 23.5 },
+        { x: 0.0,  z: 204, halfW: 2.6, halfL: 3.6, boost: 24.0 },
+        { x: -7.0, z: 244, halfW: 2.6, halfL: 3.6, boost: 24.0 },
+        { x: -7.0, z: 364, halfW: 2.6, halfL: 3.4, boost: 23.0 },
+        { x: 0.0,  z: 416, halfW: 2.6, halfL: 3.6, boost: 23.5 },
+        { x: 0.0,  z: 504, halfW: 2.6, halfL: 3.6, boost: 24.5 },
+        { x: 7.5,  z: 546, halfW: 2.6, halfL: 3.6, boost: 24.5 },
+        { x: -7.0, z: 630, halfW: 2.6, halfL: 3.6, boost: 24.5 },
+        { x: 7.0,  z: 672, halfW: 2.6, halfL: 3.6, boost: 25.0 }
+    ];
+
+    // 위에서 경사를 타고 굴러 내려오는 거대 눈덩이 (눈사태!)
+    const snowballs = [
+        { x: 11.5,  zStart: 22,  zEnd: 134, speed: 15.5, radius: 2.15, count: 2, phase: 0.0, swayAmp: 2.4, swayFreq: 1.4 },
+        { x: -12.0, zStart: 24,  zEnd: 134, speed: 16.5, radius: 2.25, count: 2, phase: 1.7, swayAmp: 2.2, swayFreq: 1.2 },
+        { x: 13.5,  zStart: 152, zEnd: 282, speed: 17.0, radius: 2.35, count: 2, phase: 0.8, swayAmp: 2.6, swayFreq: 1.3 },
+        { x: -13.5, zStart: 152, zEnd: 282, speed: 16.0, radius: 2.2,  count: 2, phase: 2.4, swayAmp: 2.4, swayFreq: 1.5 },
+        { x: -11.5, zStart: 454, zEnd: 592, speed: 18.0, radius: 2.4,  count: 2, phase: 0.5, swayAmp: 2.8, swayFreq: 1.4 },
+        { x: 12.0,  zStart: 454, zEnd: 592, speed: 18.5, radius: 2.35, count: 2, phase: 2.1, swayAmp: 2.6, swayFreq: 1.3 },
+        { x: 0.0,   zStart: 610, zEnd: 694, speed: 17.5, radius: 2.3,  count: 2, phase: 1.1, swayAmp: 4.5, swayFreq: 1.6 }
+    ];
+
+    // 2구간 얼음 터널 & 4구간 노을 전구 아치 구간 정의
+    const iceTunnels = [
+        { zStart: 150, zEnd: 186 },
+        { zStart: 226, zEnd: 262 }
+    ];
+
+    const checkpoints = [
+        { idx: 0, z: 6,   x: 0, y: 84,   fallY: 60, label: '출발', zone: 1 },
+        { idx: 1, z: 141, x: 0, y: 66,   fallY: 38, label: '2구간', zone: 2 },
+        { idx: 2, z: 292, x: 0, y: 45.4, fallY: 18, label: '3구간', zone: 3 },
+        { idx: 3, z: 443, x: 0, y: 26,   fallY: -2, label: '4구간', zone: 4 },
+        { idx: 4, z: 601, x: 0, y: 6,    fallY: -9, label: '5구간', zone: 5 }
+    ];
+
+    const brakeSigns = [];
+
+    const sweepers = [
+        { x: 0.0, z: 590, y: 6.8, radius: 8.5, speed: 1.45, dir: 1, phase: 0.4, beamY: 0.95 }
+    ];
+
+    const deerLanes = [
+        { z: 182, y: 61.1, dir: 1,  speed: 11.5, count: 3, span: 40, phase: 0.3 },
+        { z: 224, y: 55.0, dir: -1, speed: 12.2, count: 3, span: 40, phase: 1.7 },
+        { z: 526, y: 15.6, dir: 1,  speed: 12.8, count: 3, span: 40, phase: 0.8 }
+    ];
+
+    const pendulums = [
+        { xCenter: 0, z: 484, y: 21.3, pivotY: 32.3, length: 9.2, maxAngle: 0.92, speed: 1.85, phase: 0.2, bobRadius: 1.65, halfSpan: 19.5 }
+    ];
+
+    const jumpPads = [];
+    const boostPads = [];
+    const iceSpikes = [];
+    const pillars = [];
+    const pushers = [];
+    const turntables = [];
+
+    return {
+        id: 'downhill',
+        name: '눈사태 내리막',
+        theme: 'downhill',
+        finishZ: 700,
+        totalLength: 700,
+        starMinZ: 560,
+        starMaxZ: 688,
+        starTriggerZ: 520,
+        finishBounds: { zStart: 698, zMax: 729.5, xMax: 19.5 },
+        zones: [
+            { num: 1, name: '1구간', minZ: 0,   maxZ: 136, color: '#227199' },
+            { num: 2, name: '2구간', minZ: 136, maxZ: 286, color: '#1e6b4b' },
+            { num: 3, name: '3구간', minZ: 286, maxZ: 438, color: '#c52233' },
+            { num: 4, name: '4구간', minZ: 438, maxZ: 596, color: '#b87c1e' },
+            { num: 5, name: '5구간', minZ: 596, maxZ: 732, color: '#8a2c48' }
+        ],
+        segments,
+        holes,
+        holePads,
+        snowballs,
+        iceTunnels,
+        brakeSigns,
+        checkpoints,
+        jumpPads,
+        boostPads,
+        deerLanes,
+        iceSpikes,
+        pillars,
+        sweepers,
+        pushers,
+        turntables,
+        pendulums
+    };
+}
+
+// =========================================================================
+// 1-D. 맵 4: 크리스마스 숲 미로 (아담한 5x7 미궁 · 높은 풀숲 벽 · 1인칭 주행!)
+// =========================================================================
+function buildChristmasMazeLayout(cols = 5, rows = 7, seed = 55555) {
+    let s = seed >>> 0;
+    const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+    const H = rows * 2 + 1;
+    const W = cols * 2 + 1;
+    const g = Array.from({ length: H }, () => Array(W).fill('#'));
+    const vis = Array.from({ length: rows }, () => Array(cols).fill(false));
+    const startCol = Math.floor(cols / 2);
+    const stack = [[0, startCol]];
+    vis[0][startCol] = true;
+    g[1][startCol * 2 + 1] = '.';
+
+    while (stack.length) {
+        const [r, c] = stack[stack.length - 1];
+        const nbrs = [];
+        const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+        for (let i = 0; i < dirs.length; i++) {
+            const nr = r + dirs[i][0], nc = c + dirs[i][1];
+            if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && !vis[nr][nc]) {
+                nbrs.push([nr, nc, dirs[i][0], dirs[i][1]]);
+            }
+        }
+        if (!nbrs.length) { stack.pop(); continue; }
+        const pick = nbrs[Math.floor(rnd() * nbrs.length)];
+        vis[pick[0]][pick[1]] = true;
+        g[r * 2 + 1 + pick[2]][c * 2 + 1 + pick[3]] = '.';
+        g[pick[0] * 2 + 1][pick[1] * 2 + 1] = '.';
+        stack.push([pick[0], pick[1]]);
+    }
+
+    const midC = startCol * 2 + 1;
+    g[0][midC] = '.';
+    g[H - 1][midC] = '.';
+
+    // 보조 갈림길 1곳만 열어 추월 변수를 주되 막힌 길 4곳 유지!
+    let opened = 0;
+    for (let tries = 0; tries < 60 && opened < 1; tries++) {
+        const r = 1 + Math.floor(rnd() * (rows - 2));
+        const c = 1 + Math.floor(rnd() * (cols - 2));
+        const horiz = rnd() < 0.5;
+        const wr = r * 2 + 1 + (horiz ? 0 : 1);
+        const wc = c * 2 + 1 + (horiz ? 1 : 0);
+        if (g[wr][wc] === '#') { g[wr][wc] = '.'; opened++; }
+    }
+
+    // 좁고 컴팩트한 미로 규격: 벽 두께 2.2m, 통로 폭 7.6m (전체 폭 51.2m, 길이 70.8m)
+    const wallT = 2.2;
+    const pathW = 7.6;
+    const totalX = cols * pathW + (cols + 1) * wallT; // 51.2m
+    const xEdges = [0];
+    for (let c = 0; c < W; c++) xEdges.push(xEdges[c] + (c % 2 === 0 ? wallT : pathW));
+    const xOffset = -totalX / 2;
+
+    const zStartBase = 16.0;
+    const zEdges = [zStartBase];
+    for (let r = 0; r < H; r++) zEdges.push(zEdges[r] + (r % 2 === 0 ? wallT : pathW));
+    const zEndMaze = zEdges[H]; // 86.8m
+
+    // 점프로 넘을 수 없도록 높은 상록수 벽 (내부 6.8m, 외곽 7.6m!)
+    const mazeWalls = [];
+    for (let r = 0; r < H; r++) {
+        let c = 0;
+        while (c < W) {
+            if (g[r][c] !== '#') { c++; continue; }
+            const c0 = c;
+            while (c < W && g[r][c] === '#') c++;
+            const c1 = c;
+            const x0 = xOffset + xEdges[c0];
+            const x1 = xOffset + xEdges[c1];
+            const z0 = zEdges[r];
+            const z1 = zEdges[r + 1];
+            const isPerim = (r === 0 || r === H - 1 || c0 === 0 || c1 === W);
+            mazeWalls.push({
+                x: Math.round(((x0 + x1) / 2) * 100) / 100,
+                z: Math.round(((z0 + z1) / 2) * 100) / 100,
+                halfW: Math.round(((x1 - x0) / 2) * 100) / 100,
+                halfL: Math.round(((z1 - z0) / 2) * 100) / 100,
+                height: isPerim ? 7.6 : 6.8,
+                isPerimeter: isPerim
+            });
+        }
+    }
+
+    // 출발 공터 좌우·뒤쪽 높은 풀숲 울타리 벽
+    mazeWalls.push(
+        { x: -19.5, z: 3.0,   halfW: 1.5, halfL: 14.5, height: 7.6, isPerimeter: true },
+        { x: 19.5,  z: 3.0,   halfW: 1.5, halfL: 14.5, height: 7.6, isPerimeter: true },
+        { x: 0.0,   z: -10.5, halfW: 21.0, halfL: 1.5, height: 7.6, isPerimeter: true }
+    );
+
+    return { mazeWalls, halfTotalX: totalX / 2, zStartBase, zEndMaze };
+}
+
+function createMazeMapConfig() {
+    const { mazeWalls, halfTotalX, zStartBase, zEndMaze } = buildChristmasMazeLayout(5, 7, 55555);
+    const finishZ = Math.round(zEndMaze + 4); // 91m
+    const segments = [
+        { id: 'mz_start',  zStart: -10,        zEnd: zStartBase + 1, halfWidth: 18.5, xCenter: 0, y: 0, zone: 1, style: 'start' },
+        { id: 'mz_body',   zStart: zStartBase, zEnd: zEndMaze + 1,   halfWidth: halfTotalX + 1.2, xCenter: 0, y: 0, zone: 2, style: 'deer' },
+        { id: 'mz_finish', zStart: zEndMaze,   zEnd: finishZ + 30,   halfWidth: 18.5, xCenter: 0, y: 0, zone: 5, style: 'finish' }
+    ];
+
+    const checkpoints = [
+        { idx: 0, z: 6, x: 0, y: 0, label: '숲 입구', zone: 1 }
+    ];
+
+    return {
+        id: 'maze',
+        name: '숲 미로',
+        theme: 'maze',
+        noJump: false,
+        finishZ,
+        totalLength: finishZ,
+        starMinZ: 9999,
+        starMaxZ: 9999,
+        starTriggerZ: 9999,
+        finishBounds: { zStart: zEndMaze + 1, zMax: finishZ + 27.5, xMax: 16.5 },
+        zones: [
+            { num: 1, name: '숲 입구', minZ: 0,  maxZ: 24,  color: '#1d6346' },
+            { num: 2, name: '앞 미로', minZ: 24, maxZ: 48,  color: '#2d7a54' },
+            { num: 3, name: '숲길', minZ: 48, maxZ: 70,  color: '#b87c1e' },
+            { num: 4, name: '뒷 미로', minZ: 70, maxZ: 88,  color: '#c52233' },
+            { num: 5, name: '결승', minZ: 88, maxZ: 125, color: '#1d6346' }
+        ],
+        segments,
+        mazeWalls,
+        holes: [],
+        brakeSigns: [],
+        checkpoints,
+        jumpPads: [],
+        boostPads: [],
+        deerLanes: [],
+        iceSpikes: [],
+        pillars: [],
+        sweepers: [],
+        pushers: [],
+        turntables: [],
+        pendulums: []
+    };
+}
+
 const MAPS = {
     classic: createDefaultMapConfig(),
-    zigzag: createZigZagMapConfig()
+    zigzag: createZigZagMapConfig(),
+    downhill: createDownhillMapConfig(),
+    maze: createMazeMapConfig()
 };
 const DEFAULT_MAP = MAPS.classic;
 function getRoomMap(room) {
@@ -453,12 +759,13 @@ function tryFormFullTeamsFromSaboteurs(room) {
         if (p.role === 'saboteur') saboteurs.push(p);
     });
     while (saboteurs.length >= 4) {
-        const squad = saboteurs.splice(0, 4);
-        // 빈 팀 번호 찾기 (1..8)
+        // 빈 팀 번호 찾기 (1..MAX_TEAMS)
         let newTeamId = 1;
         while (room.teams.has(newTeamId) && getTeamMemberCount(room.teams.get(newTeamId)) > 0) {
             newTeamId++;
         }
+        if (newTeamId > MAX_TEAMS) break;
+        const squad = saboteurs.splice(0, 4);
         if (!room.teams.has(newTeamId)) {
             room.teams.set(newTeamId, createTeamObj(newTeamId));
         }
@@ -485,7 +792,7 @@ function autoDistributeAllPlayers(room, shuffle = false) {
         p.role = 'saboteur';
     });
 
-    const fullTeamCount = Math.floor(list.length / 4);
+    const fullTeamCount = Math.min(MAX_TEAMS, Math.floor(list.length / 4));
     for (let t = 0; t < fullTeamCount; t++) {
         const teamId = t + 1;
         room.teams.set(teamId, createTeamObj(teamId));
@@ -589,16 +896,50 @@ function recomputeTeamInputs(room, team) {
 // =========================================================================
 // 4. 서버 권위 물리 엔진 (25Hz 시뮬레이션: 40ms 고정 스텝)
 // =========================================================================
-function isOnGround(mapCfg, x, z) {
+function getSegmentSurfaceY(seg, z) {
+    const y0 = (typeof seg.yStart === 'number') ? seg.yStart : (seg.y || 0);
+    const y1 = (typeof seg.yEnd === 'number') ? seg.yEnd : (seg.y || 0);
+    const span = Math.max(0.001, seg.zEnd - seg.zStart);
+    const t = Math.max(0, Math.min(1, (z - seg.zStart) / span));
+    return { y: y0 + (y1 - y0) * t, slope: (y1 - y0) / span };
+}
+
+function getGroundInfo(mapCfg, x, z) {
     const segs = mapCfg.segments;
+    // 큰 구멍 안 지름길 발판(holePads) 위라면 구멍 판정보다 우선 착지 허용!
+    const holePads = mapCfg.holePads;
+    let onHolePad = false;
+    if (holePads && holePads.length > 0) {
+        for (let i = 0; i < holePads.length; i++) {
+            const p = holePads[i];
+            if (Math.abs(x - p.x) <= p.halfW && Math.abs(z - p.z) <= p.halfL) {
+                onHolePad = true;
+                break;
+            }
+        }
+    }
+    const holes = mapCfg.holes;
+    if (!onHolePad && holes && holes.length > 0) {
+        for (let i = 0; i < holes.length; i++) {
+            const h = holes[i];
+            if (Math.abs(x - h.x) < (h.halfW - 0.35) && Math.abs(z - h.z) < (h.halfL - 0.35)) {
+                return null;
+            }
+        }
+    }
     for (let i = 0; i < segs.length; i++) {
         const s = segs[i];
         const xc = s.xCenter || 0;
         if (z >= s.zStart && z <= s.zEnd && Math.abs(x - xc) <= s.halfWidth) {
-            return s.y;
+            return getSegmentSurfaceY(s, z);
         }
     }
     return null;
+}
+
+function isOnGround(mapCfg, x, z) {
+    const g = getGroundInfo(mapCfg, x, z);
+    return g ? g.y : null;
 }
 
 function getActiveTeamsSorted(room) {
@@ -610,11 +951,27 @@ function getActiveTeamsSorted(room) {
 function placeTeamAtCheckpoint(mapCfg, team, cpIdx, laneIdx, totalTeams) {
     const cp = mapCfg.checkpoints[cpIdx] || mapCfg.checkpoints[0];
     const baseX = cp.x || 0;
-    const spacing = Math.min(3.2, 16 / Math.max(1, totalTeams));
-    const startX = baseX - ((totalTeams - 1) * spacing) / 2 + laneIdx * spacing;
+    let startX = baseX;
+    let startZ = cp.z;
+
+    // 7~12팀 출발선(cpIdx === 0)은 2줄 그리드 배치! (앞줄 최대 6팀 + 뒷줄 최대 6팀)
+    if (cpIdx === 0 && totalTeams > 6) {
+        const frontCount = Math.ceil(totalTeams / 2);
+        const row = laneIdx < frontCount ? 0 : 1;
+        const col = row === 0 ? laneIdx : (laneIdx - frontCount);
+        const colsInRow = row === 0 ? frontCount : (totalTeams - frontCount);
+        const spacing = Math.min(3.8, 22 / Math.max(1, colsInRow));
+        startX = baseX - ((colsInRow - 1) * spacing) / 2 + col * spacing;
+        startZ = row === 0 ? (cp.z + 2.6) : (cp.z - 3.6);
+    } else {
+        const spacing = Math.min(3.4, 19 / Math.max(1, totalTeams));
+        startX = baseX - ((totalTeams - 1) * spacing) / 2 + laneIdx * spacing;
+    }
+
+    const gY = isOnGround(mapCfg, startX, startZ);
     team.x = startX;
-    team.y = 0.7;
-    team.z = cp.z;
+    team.y = (gY !== null ? gY : (cp.y || 0)) + 0.7;
+    team.z = startZ;
     team.vx = 0;
     team.vy = 0;
     team.vz = 0;
@@ -770,8 +1127,10 @@ function handleSaboteurThrow(room, player, msg) {
     player.skillCooldowns[kind] = now + cooldownMs;
 
     // 좌표 클램프 (출발 직후 및 결승 광장은 투척 금지)
-    const tx = Math.max(-12, Math.min(12, Number(msg.x) || 0));
-    const tz = Math.max(18, Math.min(332, Number(msg.z) || 40));
+    const mapCfg = getRoomMap(room);
+    const maxX = mapCfg.theme === 'maze' ? 24 : (mapCfg.theme === 'downhill' ? 19 : 13);
+    const tx = Math.max(-maxX, Math.min(maxX, Number(msg.x) || 0));
+    const tz = Math.max(18, Math.min((mapCfg.finishZ || 338) - 6, Number(msg.z) || 40));
 
     if (kind === 'snowball') {
         room.saboteurHazards.push({
@@ -994,36 +1353,46 @@ function tickRoom(room) {
         const fwdX = Math.sin(team.yaw);
         const fwdZ = Math.cos(team.yaw);
 
-        const maxFwd = 13.8;
-        const maxRev = -6.5;
+        const curGround = team.grounded ? getGroundInfo(mapCfg, team.x, team.z) : null;
+        const slope = curGround ? curGround.slope : 0;
+        const isDownhillMap = mapCfg.theme === 'downhill';
+        const maxFwd = isDownhillMap ? 26.0 : 13.8;
+        const maxRev = isDownhillMap ? -9.5 : -6.5;
 
         if (isBraking) {
-            team.throttleCharge = Math.max(0, team.throttleCharge - dt * 3.5);
+            team.throttleCharge = Math.max(0, team.throttleCharge - dt * 4.0);
             team.reverseCharge = Math.max(0, team.reverseCharge - dt * 3.5);
-            team.forwardSpeed *= Math.pow(0.03, dt);
-            if (Math.abs(team.forwardSpeed) < 0.15) team.forwardSpeed = 0;
+            team.forwardSpeed *= Math.pow(isDownhillMap ? 0.015 : 0.03, dt);
+            if (Math.abs(team.forwardSpeed) < 0.2) team.forwardSpeed = 0;
         } else {
             if (inp.accel) team.throttleCharge = Math.min(1, team.throttleCharge + dt * 0.65);
             else team.throttleCharge = Math.max(0, team.throttleCharge - dt * 1.6);
 
-            if (inp.reverse) team.reverseCharge = Math.min(1, team.reverseCharge + dt * 0.7);
+            if (inp.reverse) team.reverseCharge = Math.min(1, team.reverseCharge + dt * 0.85);
             else team.reverseCharge = Math.max(0, team.reverseCharge - dt * 1.8);
 
             if (inp.accel) {
                 team.forwardSpeed += (3.2 + 16.5 * Math.pow(team.throttleCharge, 1.45)) * dt;
             }
             if (inp.reverse) {
-                team.forwardSpeed -= (2.5 + 11.5 * Math.pow(team.reverseCharge, 1.4)) * dt;
+                const revPower = isDownhillMap
+                    ? (13.5 + 17.5 * Math.pow(team.reverseCharge, 1.2))
+                    : (2.5 + 11.5 * Math.pow(team.reverseCharge, 1.4));
+                team.forwardSpeed -= revPower * dt;
             }
-            if (!inp.accel && !inp.reverse) {
-                team.forwardSpeed *= Math.pow(0.22, dt);
+            // 내리막 경사 중력 가속! (브레이크/후진을 안 밟으면 점점 빨라져 구멍·절벽으로 날아감!)
+            if (team.grounded && slope < -0.02) {
+                const downhillAccel = Math.abs(slope) * 46.0 * Math.max(0.25, fwdZ);
+                team.forwardSpeed += downhillAccel * dt;
+            } else if (!inp.accel && !inp.reverse) {
+                team.forwardSpeed *= Math.pow(isDownhillMap ? 0.55 : 0.22, dt);
                 if (Math.abs(team.forwardSpeed) < 0.08) team.forwardSpeed = 0;
             }
         }
         team.forwardSpeed = Math.max(maxRev, Math.min(maxFwd, team.forwardSpeed));
 
-        // 점프 (코요테 타임 150ms + P2·P3 합동 슈퍼 점프!)
-        const canJump = team.grounded || (now - team.lastGroundedAt < 150);
+        // 점프 (미로 맵 등 순수 주행 코스에서는 비활성화, 그 외 코요테 타임 150ms + 합동 슈퍼 점프!)
+        const canJump = !mapCfg.noJump && (team.grounded || (now - team.lastGroundedAt < 150));
         if (inp.jump && canJump && now - team.lastJumpAt > 420) {
             const isSuper = team.lastJumpLeftAt > 0 && team.lastJumpRightAt > 0 && Math.abs(team.lastJumpLeftAt - team.lastJumpRightAt) < 420;
             team.vy = isSuper ? 14.8 : 12.2;
@@ -1044,8 +1413,8 @@ function tickRoom(room) {
         team.x += team.vx * dt;
         team.z += team.vz * dt;
 
-        // 출발선 뒤쪽 벽 제한
-        if (team.z < -3) { team.z = -3; if (team.forwardSpeed < 0) team.forwardSpeed = 0; }
+        // 출발선 뒤쪽 벽 제한 (2줄 출발 시 뒷줄 여유 확보)
+        if (team.z < -6.5) { team.z = -6.5; if (team.forwardSpeed < 0) team.forwardSpeed = 0; }
 
         // 넉백 감쇠
         const kbDecay = team.grounded ? Math.pow(0.06, dt) : Math.pow(0.45, dt);
@@ -1072,7 +1441,7 @@ function tickRoom(room) {
             }
         }
 
-        // 골든 스피드 부스터 발판 (맵 2 터보 가속!)
+        // 골든 스피드 부스터 발판 (맵 2 터보 가속 & 맵 3 큰 구멍 중앙 지름길 발판 부스트!)
         if (team.grounded && (mapCfg.boostPads || []).length > 0) {
             for (let i = 0; i < mapCfg.boostPads.length; i++) {
                 const bp = mapCfg.boostPads[i];
@@ -1084,6 +1453,42 @@ function tickRoom(room) {
                         team.forwardSpeed = Math.max(team.forwardSpeed, bp.boost);
                     }
                     break;
+                }
+            }
+        }
+        if (team.grounded && (mapCfg.holePads || []).length > 0) {
+            for (let i = 0; i < mapCfg.holePads.length; i++) {
+                const hp = mapCfg.holePads[i];
+                if (hp.boost && Math.abs(team.x - hp.x) <= hp.halfW && Math.abs(team.z - hp.z) <= hp.halfL) {
+                    if (team.forwardSpeed < hp.boost - 1.5) {
+                        team.forwardSpeed = hp.boost;
+                        broadcastRoom(room, { type: 'event', event: 'boost', teamId: team.id, x: hp.x, y: team.y, z: hp.z });
+                    } else {
+                        team.forwardSpeed = Math.max(team.forwardSpeed, hp.boost);
+                    }
+                    break;
+                }
+            }
+        }
+
+        // 굴러 내려오는 거대 눈덩이 충돌 판정 (맵 3 눈사태!)
+        if ((mapCfg.snowballs || []).length > 0) {
+            for (let i = 0; i < mapCfg.snowballs.length; i++) {
+                const lane = mapCfg.snowballs[i];
+                const spanZ = lane.zEnd - lane.zStart;
+                for (let b = 0; b < (lane.count || 1); b++) {
+                    const prog = ((simT * lane.speed + lane.phase * 12 + (b * spanZ / (lane.count || 1))) % spanZ);
+                    const bz = lane.zStart + prog;
+                    if (Math.abs(team.z - bz) > lane.radius + 2.2) continue;
+                    const bx = lane.x + Math.sin(simT * (lane.swayFreq || 1.3) + lane.phase + b * 2.1) * (lane.swayAmp || 0);
+                    const seg = mapCfg.segments.find(s => bz >= s.zStart && bz <= s.zEnd);
+                    const groundY = seg ? getSegmentSurfaceY(seg, bz).y : 0;
+                    const bounce = Math.abs(Math.sin(simT * 5.2 + lane.phase + b * 1.9)) * 0.85;
+                    const by = groundY + lane.radius + bounce;
+                    if (Math.hypot(team.x - bx, team.z - bz) < lane.radius + 1.05 && Math.abs(team.y - by) < lane.radius + 1.35) {
+                        applyTeamKnockback(room, team, bx, bz, 12.2, 7.6, '눈덩이 충돌');
+                        break;
+                    }
                 }
             }
         }
@@ -1106,13 +1511,14 @@ function tickRoom(room) {
             const sw = mapCfg.sweepers[i];
             if (Math.abs(team.z - sw.z) > sw.radius + 2.0) continue;
             const hubD = Math.hypot(team.x - sw.x, team.z - sw.z);
-            if (hubD < 1.95 && hubD > 0.01 && team.y < 3.0) {
+            const swY = sw.y || 0;
+            if (hubD < 1.95 && hubD > 0.01 && Math.abs(team.y - swY) < 3.0) {
                 const push = 1.95 - hubD;
                 team.x += ((team.x - sw.x) / hubD) * push;
                 team.z += ((team.z - sw.z) / hubD) * push;
                 team.forwardSpeed *= 0.6;
             }
-            if (team.y < 2.2) {
+            if (team.y < swY + 2.2 && team.y > swY - 0.6) {
                 const ang = simT * sw.speed * sw.dir + sw.phase;
                 const ux = Math.cos(ang), uz = Math.sin(ang);
                 const rx = team.x - sw.x, rz = team.z - sw.z;
@@ -1130,7 +1536,8 @@ function tickRoom(room) {
         // [장애물 2] 달려가는 사슴 충돌 판정
         for (let i = 0; i < (mapCfg.deerLanes || []).length; i++) {
             const lane = mapCfg.deerLanes[i];
-            if (Math.abs(team.z - lane.z) > 2.2 || team.y > 2.6) continue;
+            const ly = lane.y || 0;
+            if (Math.abs(team.z - lane.z) > 2.2 || team.y > ly + 2.6 || team.y < ly - 0.8) continue;
             const lxc = lane.xCenter || 0;
             for (let dIdx = 0; dIdx < lane.count; dIdx++) {
                 const progress = ((simT * lane.speed + lane.phase * 4.0 + (dIdx * lane.span / lane.count)) % lane.span);
@@ -1219,13 +1626,47 @@ function tickRoom(room) {
             if (team.z > fb.zMax) { team.z = fb.zMax; team.forwardSpeed = Math.min(0, team.forwardSpeed); team.knockbackZ = Math.min(0, team.knockbackZ); }
         }
 
-        // 중력 & 지면 착지 (끊어진 땅 판정!)
+        // 크리스마스 숲 미로 풀숲 벽 충돌 판정 (높이 무관 완전 차단 -> 순수 주행으로만 통과!)
+        if ((mapCfg.mazeWalls || []).length > 0) {
+            const carR = 1.25;
+            for (let pass = 0; pass < 2; pass++) {
+                for (let i = 0; i < mapCfg.mazeWalls.length; i++) {
+                    const w = mapCfg.mazeWalls[i];
+                    const closestX = Math.max(w.x - w.halfW, Math.min(team.x, w.x + w.halfW));
+                    const closestZ = Math.max(w.z - w.halfL, Math.min(team.z, w.z + w.halfL));
+                    const dx = team.x - closestX;
+                    const dz = team.z - closestZ;
+                    const distSq = dx * dx + dz * dz;
+                    if (distSq < carR * carR) {
+                        if (distSq > 0.0001) {
+                            const dist = Math.sqrt(distSq);
+                            const push = carR - dist;
+                            team.x += (dx / dist) * push;
+                            team.z += (dz / dist) * push;
+                        } else {
+                            const penX = (w.halfW + carR) - Math.abs(team.x - w.x);
+                            const penZ = (w.halfL + carR) - Math.abs(team.z - w.z);
+                            if (penX < penZ) team.x += (team.x >= w.x ? 1 : -1) * penX;
+                            else team.z += (team.z >= w.z ? 1 : -1) * penZ;
+                        }
+                        team.forwardSpeed *= 0.72;
+                        team.knockbackX *= 0.4;
+                        team.knockbackZ *= 0.4;
+                    }
+                }
+            }
+        }
+
+        // 중력 & 지면 착지 (끊어진 땅 · 내리막 경사 · 구멍 판정!)
+        const wasGrounded = team.grounded;
         team.vy -= 25.0 * dt;
         team.y += team.vy * dt;
 
-        const gY = isOnGround(mapCfg, team.x, team.z);
+        const gInfo = getGroundInfo(mapCfg, team.x, team.z);
+        const gY = gInfo ? gInfo.y : null;
         const wheelOffset = 0.7;
-        if (gY !== null && team.vy <= 0.5 && team.y <= gY + wheelOffset + 0.25 && team.y >= gY - 0.5) {
+        const slopeSnap = (wasGrounded && gInfo && gInfo.slope < -0.02) ? 0.95 : 0.28;
+        if (gY !== null && team.vy <= 0.6 && team.y <= gY + wheelOffset + slopeSnap && team.y >= gY - 0.85) {
             team.y = gY + wheelOffset;
             team.vy = 0;
             team.grounded = true;
@@ -1248,15 +1689,17 @@ function tickRoom(room) {
             }
         }
 
-        // 추락 복귀 (끊어진 땅 또는 코스 밖 낙하!)
-        if (team.y < -5.2) {
+        // 추락 복귀 (끊어진 땅 · 구멍 · 코스 밖 낙하!)
+        const curCp = mapCfg.checkpoints[team.checkpointIdx] || mapCfg.checkpoints[0];
+        const fallFloor = (typeof curCp.fallY === 'number') ? curCp.fallY : -5.2;
+        if (team.y < fallFloor) {
             team.falls++;
             placeTeamAtCheckpoint(mapCfg, team, team.checkpointIdx, tIdx, activeTeams.length);
             broadcastRoom(room, {
                 type: 'event',
                 event: 'fall',
                 teamId: team.id,
-                label: mapCfg.checkpoints[team.checkpointIdx].label
+                label: curCp.label
             });
         }
 
@@ -1445,6 +1888,32 @@ const httpServer = http.createServer((req, res) => {
         rooms.forEach(r => { totalPlayers += r.players.size + (r.spectator ? 1 : 0); });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: totalPlayers }));
+        return;
+    }
+    if (cleanUrl === '/api/qr') {
+        const parsed = new URL(req.url || '/api/qr', 'http://localhost');
+        const text = String(parsed.searchParams.get('text') || '').trim().slice(0, 320);
+        if (!text) {
+            res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Missing text');
+            return;
+        }
+        QRCode.toString(text, {
+            type: 'svg',
+            margin: 2,
+            width: 280,
+            errorCorrectionLevel: 'M',
+            color: { dark: '#172822', light: '#ffffff' }
+        }).then(svg => {
+            res.writeHead(200, {
+                'Content-Type': 'image/svg+xml; charset=utf-8',
+                'Cache-Control': 'public, max-age=3600'
+            });
+            res.end(svg);
+        }).catch(() => {
+            res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('QR generation failed');
+        });
         return;
     }
 
@@ -1739,8 +2208,8 @@ wss.on('connection', (ws) => {
                 safeSend(ws, { type: 'error', msg: '방을 찾을 수 없습니다 · 방 코드를 다시 확인하세요' });
                 return;
             }
-            if (room.players.size >= 40) {
-                safeSend(ws, { type: 'error', msg: '방 정원(최대 40명)이 가득 찼습니다' });
+            if (room.players.size >= MAX_PLAYERS) {
+                safeSend(ws, { type: 'error', msg: `방 정원(최대 ${MAX_PLAYERS}명)이 가득 찼습니다` });
                 return;
             }
 
@@ -1800,7 +2269,7 @@ wss.on('connection', (ws) => {
                     assignPlayerToTeam(currentRoom, targetPlayer, null, null);
                 } else {
                     const tid = Number(msg.teamId);
-                    if (tid >= 1 && tid <= 10) {
+                    if (tid >= 1 && tid <= MAX_TEAMS) {
                         const ok = assignPlayerToTeam(currentRoom, targetPlayer, tid, msg.seat || null);
                         if (!ok) {
                             safeSend(ws, { type: 'toast', tone: 'danger', msg: `${tid}팀은 이미 4명이 가득 찼습니다` });
@@ -1822,11 +2291,11 @@ wss.on('connection', (ws) => {
             } else if (msg.type === 'autoBalance' && currentRoom.phase === 'lobby') {
                 autoDistributeAllPlayers(currentRoom, !!msg.shuffle);
                 broadcastLobby(currentRoom);
-                broadcastRoom(currentRoom, { type: 'toast', tone: 'ok', msg: '관전자가 4인 기준으로 팀을 자동 편성했습니다!' });
+                broadcastRoom(currentRoom, { type: 'toast', tone: 'ok', msg: '팀 자동 편성 완료' });
             } else if (msg.type === 'createEmptyTeam' && currentRoom.phase === 'lobby') {
                 let tid = 1;
                 while (currentRoom.teams.has(tid)) tid++;
-                if (tid <= 8) {
+                if (tid <= MAX_TEAMS) {
                     const t = createTeamObj(tid);
                     t.manualKeep = true;
                     currentRoom.teams.set(tid, t);

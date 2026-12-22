@@ -6,7 +6,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="theme-color" content="#1e3654">
-    <title>산타 선물 배송하기</title>
+    <title>산타 선물 대작전</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><circle cx=%2232%22 cy=%2232%22 r=%2230%22 fill=%22%23c52233%22/><polygon points=%2232,12 20,34 26,34 17,48 47,48 38,34 44,34%22 fill=%22%23fbf7f0%22/></svg>">
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -63,6 +63,15 @@
         .ico-lg { width: 18px; height: 18px; }
 
         #canvas-container { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; touch-action: none; }
+        #speed-lines-fx {
+            position: fixed; inset: 0; z-index: 14; pointer-events: none; opacity: 0;
+            background:
+                radial-gradient(ellipse at center, transparent 58%, rgba(255, 255, 255, 0.30) 86%, rgba(196, 232, 255, 0.54) 100%),
+                repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.22) 0deg 1.4deg, transparent 1.4deg 11deg);
+            -webkit-mask-image: radial-gradient(ellipse at center, transparent 54%, black 88%);
+            mask-image: radial-gradient(ellipse at center, transparent 54%, black 88%);
+            transition: opacity 0.14s ease;
+        }
         #canvas-container canvas { display: block; width: 100%; height: 100%; }
 
         /* ===== 전역 우상단 음향 스위치 ===== */
@@ -152,9 +161,44 @@
             font-size: 18px; font-weight: 700; color: #ffe699; letter-spacing: 0.04em;
         }
 
-        /* ===== 맵 선택기 (관전자 대기실 & 혼자 해보기) ===== */
+        /* ===== 맵 선택기 (관전자 대기실 & 혼자 해보기 · 4종 코스) ===== */
         .map-picker {
-            display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+            display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+        }
+        @media (max-width: 680px) { .map-picker { grid-template-columns: 1fr; } }
+        .room-code-group {
+            display: flex; align-items: center; gap: 14px;
+        }
+        .lobby-qr-box {
+            display: flex; flex-direction: column; align-items: center; gap: 3px;
+            padding: 5px; background: #ffffff; border: 2px solid #cfc4b0; border-bottom: 3px solid #bfb39f;
+            border-radius: 4px; cursor: pointer; flex-shrink: 0;
+            transition: transform 0.08s ease, border-color 0.12s ease;
+        }
+        .lobby-qr-box:hover { border-color: var(--pine); transform: translateY(-1px); }
+        .lobby-qr-box img { width: 68px; height: 68px; display: block; }
+        .lobby-qr-cap { font-size: 10px; font-weight: 800; color: var(--ink-soft); line-height: 1; }
+        #qr-modal {
+            position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center;
+            background: rgba(16, 28, 40, 0.62); backdrop-filter: blur(5px); padding: 16px;
+        }
+        .qr-modal-card {
+            width: min(100%, 380px); background: var(--surface); border: 1px solid rgba(255,255,255,0.8);
+            border-bottom: 5px solid #cfc4b0; border-radius: 6px; padding: 22px;
+            display: flex; flex-direction: column; align-items: center; gap: 12px;
+            box-shadow: var(--shadow-card); text-align: center;
+        }
+        .qr-modal-frame {
+            padding: 10px; background: #ffffff; border: 2px solid #cfc4b0; border-radius: 4px;
+        }
+        .qr-modal-frame img { width: 256px; height: 256px; display: block; }
+        .qr-modal-code {
+            font-size: 32px; font-weight: 800; letter-spacing: 0.16em; color: var(--red); line-height: 1;
+        }
+        .qr-modal-url {
+            width: 100%; font-size: 11.5px; font-weight: 600; color: var(--ink-soft);
+            background: var(--surface-warm); border: 1px solid var(--line); border-radius: 4px;
+            padding: 7px 9px; word-break: break-all;
         }
         .map-opt-btn {
             appearance: none; border: 1.5px solid #d4cab8; border-bottom: 4px solid #bfb39f;
@@ -608,6 +652,7 @@
 </head>
 <body>
     <div id="canvas-container"></div>
+    <div id="speed-lines-fx"></div>
     <button id="btn-sound-float" type="button" aria-label="캐럴 배경음 토글">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>
         <span id="sound-float-label">캐럴 켜짐</span>
@@ -756,7 +801,7 @@
             <!-- 초기 타이틀 카드 -->
             <section id="entry-view" class="title-card">
                 <div class="title-head">
-                    <h1 class="game-title font-display"><span>산타</span> 선물 배송하기</h1>
+                    <h1 class="game-title font-display"><span>산타</span> 선물 대작전</h1>
                 </div>
 
                 <div class="seg-tabs">
@@ -783,12 +828,20 @@
                 <div id="panel-solo" class="stack-form hidden">
                     <div class="map-picker" id="solo-map-picker">
                         <button type="button" class="map-opt-btn active" data-solo-map="classic">
-                            <span class="map-opt-name">눈꽃 장애물 질주</span>
-                            <span class="map-opt-tag">직선 8종 장애물</span>
+                            <span class="map-opt-name">눈꽃 장애물</span>
+                            <span class="map-opt-tag">직선 코스</span>
                         </button>
                         <button type="button" class="map-opt-btn" data-solo-map="zigzag">
-                            <span class="map-opt-name">지그재그 설산 코스</span>
-                            <span class="map-opt-tag">갈림길 · S자 섬 · 부스터</span>
+                            <span class="map-opt-name">지그재그 설산</span>
+                            <span class="map-opt-tag">갈림길 · 부스터</span>
+                        </button>
+                        <button type="button" class="map-opt-btn" data-solo-map="downhill">
+                            <span class="map-opt-name">눈사태 내리막</span>
+                            <span class="map-opt-tag">내리막 · 브레이크</span>
+                        </button>
+                        <button type="button" class="map-opt-btn" data-solo-map="maze">
+                            <span class="map-opt-name">숲 미로</span>
+                            <span class="map-opt-tag">1인칭 · 막힌 길</span>
                         </button>
                     </div>
                     <button id="btn-start-solo" type="button" class="btn-candy mint">코스 달려보기</button>
@@ -798,9 +851,15 @@
             <!-- 대기실 뷰 -->
             <section id="room-lobby-view" class="hidden">
                 <div class="room-top-bar">
-                    <div>
-                        <div class="room-meta" id="lobby-count-text">0명 참가 중</div>
-                        <div id="display-room-code" class="room-code-big font-num">------</div>
+                    <div class="room-code-group">
+                        <button type="button" id="lobby-qr-box" class="lobby-qr-box hidden" title="클릭해서 QR코드 크게 보기">
+                            <img id="lobby-qr-img" src="" alt="방 입장 QR코드">
+                            <span class="lobby-qr-cap">QR 확대</span>
+                        </button>
+                        <div>
+                            <div class="room-meta" id="lobby-count-text">0명 참가 중</div>
+                            <div id="display-room-code" class="room-code-big font-num">------</div>
+                        </div>
                     </div>
                     <div style="display:flex;gap:7px;flex-wrap:wrap;">
                         <button id="btn-copy-link" type="button" class="btn-soft">
@@ -817,12 +876,20 @@
                     <span style="font-size:13px;font-weight:800;color:var(--ink-soft);">코스 선택</span>
                     <div class="map-picker" id="lobby-map-picker">
                         <button type="button" class="map-opt-btn active" data-lobby-map="classic">
-                            <span class="map-opt-name">눈꽃 장애물 질주</span>
-                            <span class="map-opt-tag">직선 8종 장애물</span>
+                            <span class="map-opt-name">눈꽃 장애물</span>
+                            <span class="map-opt-tag">직선 코스</span>
                         </button>
                         <button type="button" class="map-opt-btn" data-lobby-map="zigzag">
-                            <span class="map-opt-name">지그재그 설산 코스</span>
-                            <span class="map-opt-tag">갈림길 · S자 섬 · 부스터</span>
+                            <span class="map-opt-name">지그재그 설산</span>
+                            <span class="map-opt-tag">갈림길 · 부스터</span>
+                        </button>
+                        <button type="button" class="map-opt-btn" data-lobby-map="downhill">
+                            <span class="map-opt-name">눈사태 내리막</span>
+                            <span class="map-opt-tag">내리막 · 브레이크</span>
+                        </button>
+                        <button type="button" class="map-opt-btn" data-lobby-map="maze">
+                            <span class="map-opt-name">숲 미로</span>
+                            <span class="map-opt-tag">1인칭 · 막힌 길</span>
                         </button>
                     </div>
                 </div>
@@ -880,6 +947,19 @@
         </div>
     </div>
 
+    <!-- ==================== QR코드 확대 모달 ==================== -->
+    <div id="qr-modal" class="hidden">
+        <div class="qr-modal-card">
+            <h3 class="font-display" style="margin:0;font-size:22px;color:var(--ink);">QR코드로 바로 입장</h3>
+            <div class="qr-modal-frame">
+                <img id="qr-modal-img" src="" alt="확대 QR코드">
+            </div>
+            <div id="qr-modal-code" class="qr-modal-code font-num">------</div>
+            <div id="qr-modal-url" class="qr-modal-url"></div>
+            <button id="btn-close-qr-modal" type="button" class="btn-candy" style="width:100%;">닫기</button>
+        </div>
+    </div>
+
     <!-- ==================== 최종 순위 시상대 ==================== -->
     <div id="result-overlay" class="hidden">
         <div class="result-card">
@@ -934,7 +1014,201 @@
             lastLockedToastAt: 0
         };
 
+        function buildChristmasMazeLayout(cols = 5, rows = 7, seed = 55555) {
+            let s = seed >>> 0;
+            const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+            const H = rows * 2 + 1, W = cols * 2 + 1;
+            const g = Array.from({ length: H }, () => Array(W).fill('#'));
+            const vis = Array.from({ length: rows }, () => Array(cols).fill(false));
+            const startCol = Math.floor(cols / 2);
+            const stack = [[0, startCol]];
+            vis[0][startCol] = true;
+            g[1][startCol * 2 + 1] = '.';
+            while (stack.length) {
+                const [r, c] = stack[stack.length - 1];
+                const nbrs = [];
+                for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                    const nr = r + dr, nc = c + dc;
+                    if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && !vis[nr][nc]) nbrs.push([nr, nc, dr, dc]);
+                }
+                if (!nbrs.length) { stack.pop(); continue; }
+                const pick = nbrs[Math.floor(rnd() * nbrs.length)];
+                vis[pick[0]][pick[1]] = true;
+                g[r * 2 + 1 + pick[2]][c * 2 + 1 + pick[3]] = '.';
+                g[pick[0] * 2 + 1][pick[1] * 2 + 1] = '.';
+                stack.push([pick[0], pick[1]]);
+            }
+            const midC = startCol * 2 + 1;
+            g[0][midC] = '.';
+            g[H - 1][midC] = '.';
+            let opened = 0;
+            for (let tries = 0; tries < 60 && opened < 1; tries++) {
+                const r = 1 + Math.floor(rnd() * (rows - 2));
+                const c = 1 + Math.floor(rnd() * (cols - 2));
+                const horiz = rnd() < 0.5;
+                const wr = r * 2 + 1 + (horiz ? 0 : 1);
+                const wc = c * 2 + 1 + (horiz ? 1 : 0);
+                if (g[wr][wc] === '#') { g[wr][wc] = '.'; opened++; }
+            }
+            const wallT = 2.2, pathW = 7.6;
+            const totalX = cols * pathW + (cols + 1) * wallT;
+            const xEdges = [0];
+            for (let c = 0; c < W; c++) xEdges.push(xEdges[c] + (c % 2 === 0 ? wallT : pathW));
+            const xOffset = -totalX / 2;
+            const zStartBase = 16.0;
+            const zEdges = [zStartBase];
+            for (let r = 0; r < H; r++) zEdges.push(zEdges[r] + (r % 2 === 0 ? wallT : pathW));
+            const zEndMaze = zEdges[H];
+            const mazeWalls = [];
+            for (let r = 0; r < H; r++) {
+                let c = 0;
+                while (c < W) {
+                    if (g[r][c] !== '#') { c++; continue; }
+                    const c0 = c;
+                    while (c < W && g[r][c] === '#') c++;
+                    const c1 = c;
+                    const x0 = xOffset + xEdges[c0], x1 = xOffset + xEdges[c1];
+                    const z0 = zEdges[r], z1 = zEdges[r + 1];
+                    const isPerim = (r === 0 || r === H - 1 || c0 === 0 || c1 === W);
+                    mazeWalls.push({
+                        x: Math.round(((x0 + x1) / 2) * 100) / 100,
+                        z: Math.round(((z0 + z1) / 2) * 100) / 100,
+                        halfW: Math.round(((x1 - x0) / 2) * 100) / 100,
+                        halfL: Math.round(((z1 - z0) / 2) * 100) / 100,
+                        height: isPerim ? 7.6 : 6.8,
+                        isPerimeter: isPerim
+                    });
+                }
+            }
+            mazeWalls.push(
+                { x: -19.5, z: 3.0,   halfW: 1.5, halfL: 14.5, height: 7.6, isPerimeter: true },
+                { x: 19.5,  z: 3.0,   halfW: 1.5, halfL: 14.5, height: 7.6, isPerimeter: true },
+                { x: 0.0,   z: -10.5, halfW: 21.0, halfL: 1.5, height: 7.6, isPerimeter: true }
+            );
+            return { mazeWalls, halfTotalX: totalX / 2, zStartBase, zEndMaze };
+        }
+
         function createSoloMapConfig(mapId = 'classic') {
+            if (mapId === 'maze') {
+                const { mazeWalls, halfTotalX, zStartBase, zEndMaze } = buildChristmasMazeLayout(5, 7, 55555);
+                const finishZ = Math.round(zEndMaze + 4);
+                return {
+                    id: 'maze', name: '숲 미로', theme: 'maze', noJump: false,
+                    finishZ, totalLength: finishZ,
+                    starMinZ: 9999, starMaxZ: 9999, starTriggerZ: 9999,
+                    finishBounds: { zStart: zEndMaze + 1, zMax: finishZ + 27.5, xMax: 16.5 },
+                    zones: [
+                        { num: 1, name: '숲 입구', minZ: 0,  maxZ: 24,  color: '#1d6346' },
+                        { num: 2, name: '앞 미로', minZ: 24, maxZ: 48,  color: '#2d7a54' },
+                        { num: 3, name: '숲길', minZ: 48, maxZ: 70,  color: '#b87c1e' },
+                        { num: 4, name: '뒷 미로', minZ: 70, maxZ: 88,  color: '#c52233' },
+                        { num: 5, name: '결승', minZ: 88, maxZ: 125, color: '#1d6346' }
+                    ],
+                    segments: [
+                        { id: 'mz_start',  zStart: -10,        zEnd: zStartBase + 1, halfWidth: 18.5, xCenter: 0, y: 0, zone: 1, style: 'start' },
+                        { id: 'mz_body',   zStart: zStartBase, zEnd: zEndMaze + 1,   halfWidth: halfTotalX + 1.2, xCenter: 0, y: 0, zone: 2, style: 'deer' },
+                        { id: 'mz_finish', zStart: zEndMaze,   zEnd: finishZ + 30,   halfWidth: 18.5, xCenter: 0, y: 0, zone: 5, style: 'finish' }
+                    ],
+                    mazeWalls,
+                    holes: [], holePads: [], brakeSigns: [],
+                    checkpoints: [{ idx: 0, z: 6, x: 0, y: 0, label: '숲 입구', zone: 1 }],
+                    jumpPads: [], boostPads: [], deerLanes: [], iceSpikes: [], pillars: [], sweepers: [], pushers: [], turntables: [], pendulums: []
+                };
+            }
+            if (mapId === 'downhill') {
+                return {
+                    id: 'downhill', name: '눈사태 내리막', theme: 'downhill',
+                    finishZ: 700, totalLength: 700,
+                    starMinZ: 560, starMaxZ: 688, starTriggerZ: 520,
+                    finishBounds: { zStart: 698, zMax: 729.5, xMax: 19.5 },
+                    zones: [
+                        { num: 1, name: '1구간', minZ: 0,   maxZ: 136, color: '#227199' },
+                        { num: 2, name: '2구간', minZ: 136, maxZ: 286, color: '#1e6b4b' },
+                        { num: 3, name: '3구간', minZ: 286, maxZ: 438, color: '#c52233' },
+                        { num: 4, name: '4구간', minZ: 438, maxZ: 596, color: '#b87c1e' },
+                        { num: 5, name: '5구간', minZ: 596, maxZ: 732, color: '#8a2c48' }
+                    ],
+                    segments: [
+                        { id: 'dh_start',   zStart: -8,  zEnd: 18,  halfWidth: 21.0, xCenter: 0, y: 84,   yStart: 84,   yEnd: 84,   zone: 1, style: 'start' },
+                        { id: 'dh_slope1',  zStart: 18,  zEnd: 136, halfWidth: 21.0, xCenter: 0, y: 75,   yStart: 84,   yEnd: 66,   zone: 1, style: 'start' },
+                        { id: 'dh_flat1',   zStart: 136, zEnd: 148, halfWidth: 21.0, xCenter: 0, y: 66,   yStart: 66,   yEnd: 66,   zone: 2, style: 'ice' },
+                        { id: 'dh_slope2',  zStart: 148, zEnd: 286, halfWidth: 21.0, xCenter: 0, y: 56,   yStart: 66,   yEnd: 46,   zone: 2, style: 'ice' },
+                        { id: 'dh_ledgeA',  zStart: 286, zEnd: 334, halfWidth: 20.5, xCenter: 0, y: 43.5, yStart: 46,   yEnd: 41,   zone: 3, style: 'gap' },
+                        { id: 'dh_ledgeB',  zStart: 341, zEnd: 386, halfWidth: 20.5, xCenter: 0, y: 34.5, yStart: 37,   yEnd: 32,   zone: 3, style: 'gap' },
+                        { id: 'dh_ledgeC',  zStart: 393, zEnd: 438, halfWidth: 20.5, xCenter: 0, y: 27.2, yStart: 28.5, yEnd: 26,   zone: 3, style: 'gap' },
+                        { id: 'dh_flat3',   zStart: 438, zEnd: 450, halfWidth: 21.0, xCenter: 0, y: 26,   yStart: 26,   yEnd: 26,   zone: 4, style: 'star' },
+                        { id: 'dh_slope4',  zStart: 450, zEnd: 596, halfWidth: 21.0, xCenter: 0, y: 16,   yStart: 26,   yEnd: 6,    zone: 4, style: 'star' },
+                        { id: 'dh_flat4',   zStart: 596, zEnd: 608, halfWidth: 21.0, xCenter: 0, y: 6,    yStart: 6,    yEnd: 6,    zone: 5, style: 'deer' },
+                        { id: 'dh_slope5',  zStart: 608, zEnd: 698, halfWidth: 20.5, xCenter: 0, y: 3,    yStart: 6,    yEnd: 0,    zone: 5, style: 'deer' },
+                        { id: 'dh_finish',  zStart: 698, zEnd: 732, halfWidth: 21.0, xCenter: 0, y: 0,    yStart: 0,    yEnd: 0,    zone: 5, style: 'finish' }
+                    ],
+                    holes: [
+                        { x: 0.0,   z: 36,  halfW: 11.5, halfL: 6.5 },
+                        { x: -7.5,  z: 70,  halfW: 12.5, halfL: 15.0 },
+                        { x: 7.5,   z: 112, halfW: 12.5, halfL: 15.0 },
+                        { x: -13.0, z: 166, halfW: 7.2,  halfL: 7.0 },
+                        { x: 13.0,  z: 166, halfW: 7.2,  halfL: 7.0 },
+                        { x: 0.0,   z: 204, halfW: 13.0, halfL: 15.5 },
+                        { x: -7.0,  z: 244, halfW: 12.5, halfL: 14.5 },
+                        { x: 8.0,   z: 272, halfW: 11.5, halfL: 9.0 },
+                        { x: 0.0,   z: 312, halfW: 12.0, halfL: 11.0 },
+                        { x: -7.0,  z: 364, halfW: 12.0, halfL: 13.5 },
+                        { x: 0.0,   z: 416, halfW: 12.5, halfL: 14.5 },
+                        { x: -13.0, z: 468, halfW: 7.4,  halfL: 7.5 },
+                        { x: 13.0,  z: 468, halfW: 7.4,  halfL: 7.5 },
+                        { x: 0.0,   z: 504, halfW: 13.0, halfL: 15.5 },
+                        { x: 7.5,   z: 546, halfW: 12.5, halfL: 15.0 },
+                        { x: -7.5,  z: 578, halfW: 12.0, halfL: 11.0 },
+                        { x: -7.0,  z: 630, halfW: 12.5, halfL: 15.0 },
+                        { x: 7.0,   z: 672, halfW: 12.5, halfL: 15.0 }
+                    ],
+                    holePads: [
+                        { x: -7.5, z: 70,  halfW: 2.6, halfL: 3.6, boost: 23.5 },
+                        { x: 7.5,  z: 112, halfW: 2.6, halfL: 3.6, boost: 23.5 },
+                        { x: 0.0,  z: 204, halfW: 2.6, halfL: 3.6, boost: 24.0 },
+                        { x: -7.0, z: 244, halfW: 2.6, halfL: 3.6, boost: 24.0 },
+                        { x: -7.0, z: 364, halfW: 2.6, halfL: 3.4, boost: 23.0 },
+                        { x: 0.0,  z: 416, halfW: 2.6, halfL: 3.6, boost: 23.5 },
+                        { x: 0.0,  z: 504, halfW: 2.6, halfL: 3.6, boost: 24.5 },
+                        { x: 7.5,  z: 546, halfW: 2.6, halfL: 3.6, boost: 24.5 },
+                        { x: -7.0, z: 630, halfW: 2.6, halfL: 3.6, boost: 24.5 },
+                        { x: 7.0,  z: 672, halfW: 2.6, halfL: 3.6, boost: 25.0 }
+                    ],
+                    snowballs: [
+                        { x: 11.5,  zStart: 22,  zEnd: 134, speed: 15.5, radius: 2.15, count: 2, phase: 0.0, swayAmp: 2.4, swayFreq: 1.4 },
+                        { x: -12.0, zStart: 24,  zEnd: 134, speed: 16.5, radius: 2.25, count: 2, phase: 1.7, swayAmp: 2.2, swayFreq: 1.2 },
+                        { x: 13.5,  zStart: 152, zEnd: 282, speed: 17.0, radius: 2.35, count: 2, phase: 0.8, swayAmp: 2.6, swayFreq: 1.3 },
+                        { x: -13.5, zStart: 152, zEnd: 282, speed: 16.0, radius: 2.2,  count: 2, phase: 2.4, swayAmp: 2.4, swayFreq: 1.5 },
+                        { x: -11.5, zStart: 454, zEnd: 592, speed: 18.0, radius: 2.4,  count: 2, phase: 0.5, swayAmp: 2.8, swayFreq: 1.4 },
+                        { x: 12.0,  zStart: 454, zEnd: 592, speed: 18.5, radius: 2.35, count: 2, phase: 2.1, swayAmp: 2.6, swayFreq: 1.3 },
+                        { x: 0.0,   zStart: 610, zEnd: 694, speed: 17.5, radius: 2.3,  count: 2, phase: 1.1, swayAmp: 4.5, swayFreq: 1.6 }
+                    ],
+                    iceTunnels: [
+                        { zStart: 150, zEnd: 186 },
+                        { zStart: 226, zEnd: 262 }
+                    ],
+                    brakeSigns: [],
+                    checkpoints: [
+                        { idx: 0, z: 6,   x: 0, y: 84,   fallY: 60, label: '출발', zone: 1 },
+                        { idx: 1, z: 141, x: 0, y: 66,   fallY: 38, label: '2구간', zone: 2 },
+                        { idx: 2, z: 292, x: 0, y: 45.4, fallY: 18, label: '3구간', zone: 3 },
+                        { idx: 3, z: 443, x: 0, y: 26,   fallY: -2, label: '4구간', zone: 4 },
+                        { idx: 4, z: 601, x: 0, y: 6,    fallY: -9, label: '5구간', zone: 5 }
+                    ],
+                    sweepers: [
+                        { x: 0.0, z: 590, y: 6.8, radius: 8.5, speed: 1.45, dir: 1, phase: 0.4, beamY: 0.95 }
+                    ],
+                    deerLanes: [
+                        { z: 182, y: 61.1, dir: 1,  speed: 11.5, count: 3, span: 40, phase: 0.3 },
+                        { z: 224, y: 55.0, dir: -1, speed: 12.2, count: 3, span: 40, phase: 1.7 },
+                        { z: 526, y: 15.6, dir: 1,  speed: 12.8, count: 3, span: 40, phase: 0.8 }
+                    ],
+                    pendulums: [
+                        { xCenter: 0, z: 484, y: 21.3, pivotY: 32.3, length: 9.2, maxAngle: 0.92, speed: 1.85, phase: 0.2, bobRadius: 1.65, halfSpan: 19.5 }
+                    ],
+                    jumpPads: [], boostPads: [], iceSpikes: [], pillars: [], pushers: [], turntables: []
+                };
+            }
             if (mapId === 'zigzag') {
                 return {
                     id: 'zigzag', name: '지그재그 설산 코스', theme: 'alpine',
@@ -1026,17 +1300,17 @@
                 };
             }
             return {
-                id: 'classic', name: '눈꽃 장애물 질주', theme: 'classic',
+                id: 'classic', name: '눈꽃 장애물', theme: 'classic',
                 finishZ: 338, totalLength: 338,
                 starMinZ: 270, starMaxZ: 332, starTriggerZ: 240,
                 finishBounds: { zStart: 336, zMax: 365.5, xMax: 13.5 },
                 boostPads: [],
                 zones: [
-                    { num: 1, name: '출발 광장', minZ: 0, maxZ: 54, color: '#1d6346' },
+                    { num: 1, name: '출발', minZ: 0, maxZ: 54, color: '#1d6346' },
                     { num: 2, name: '사슴과 선물 벽', minZ: 54, maxZ: 124, color: '#c52233' },
                     { num: 3, name: '얼음과 턴테이블', minZ: 124, maxZ: 194, color: '#227199' },
                     { num: 4, name: '끊어진 땅과 종', minZ: 194, maxZ: 266, color: '#b87c1e' },
-                    { num: 5, name: '별똥별 파이널', minZ: 266, maxZ: 368, color: '#8a2c48' }
+                    { num: 5, name: '별똥별 구간', minZ: 266, maxZ: 368, color: '#8a2c48' }
                 ],
                 segments: [
                     { id: 'seg_start', zStart: -6, zEnd: 54, halfWidth: 14, y: 0, zone: 1, style: 'start' },
@@ -1667,6 +1941,8 @@
         const pusherMeshList = [];
         const turntableMeshList = [];
         const pendulumMeshList = [];
+        const snowballMeshList = [];
+        const skiLiftGondolas = [];
         const spinningFans = [];
         const floatingProps = [];
         const starMeshMap = new Map();
@@ -1891,7 +2167,7 @@
         // [장애물 1] 회전 캔디케인 스위퍼 바
         function createSweeperMesh(sw) {
             const root = new THREE.Group();
-            root.position.set(sw.x, 0.05, sw.z);
+            root.position.set(sw.x, (sw.y || 0) + 0.05, sw.z);
             const hub = createGiftBox(2.2, 2.0, 2.2, 0x1d6346, 0xf7c948);
             root.add(hub);
 
@@ -1957,9 +2233,11 @@
 
             const poleMat = new THREE.MeshStandardMaterial({ map: texCache.candyPole, roughness: 0.28 });
             const goldMat = new THREE.MeshStandardMaterial({ color: 0xe8ad2a, metalness: 0.52, roughness: 0.22 });
+            const baseY = pe.y || 0;
+            const postH = Math.max(4, pe.pivotY - baseY + 0.6);
             [-hs, hs].forEach(px => {
-                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, pe.pivotY + 0.6, 12), poleMat);
-                post.position.set(px, (pe.pivotY + 0.6) / 2, 0);
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, postH, 12), poleMat);
+                post.position.set(px, baseY + postH / 2, 0);
                 root.add(post);
             });
             const beam = new THREE.Mesh(new THREE.BoxGeometry(hs * 2 + 0.8, 0.72, 0.72), goldMat);
@@ -2534,9 +2812,9 @@
             const container = document.getElementById('canvas-container');
             scene = new THREE.Scene();
             scene.background = new THREE.Color(0xdce6ef);
-            scene.fog = new THREE.Fog(0xe8d5cc, 150, 500);
+            scene.fog = new THREE.Fog(0xe8d5cc, 180, 620);
 
-            camera = new THREE.PerspectiveCamera(IS_MOBILE ? 62 : 56, container.clientWidth / container.clientHeight, 0.2, 1600);
+            camera = new THREE.PerspectiveCamera(IS_MOBILE ? 62 : 56, container.clientWidth / container.clientHeight, 0.2, 2400);
             camera.position.set(16, 14, 18);
 
             renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -2548,34 +2826,34 @@
             const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy() || 1);
             Object.values(texCache).forEach(t => { if (t) { t.anisotropy = maxAniso; t.needsUpdate = true; } });
 
-            // 크리스마스 겨울 노을 스카이 돔
+            // 크리스마스 겨울 노을 스카이 돔 (700m 장거리 내리막 코스까지 완전히 감싸는 광역 돔)
             const skyDome = new THREE.Mesh(
-                new THREE.SphereGeometry(850, 48, 28),
+                new THREE.SphereGeometry(1350, 48, 28),
                 new THREE.MeshBasicMaterial({ map: makeSkyDomeTexture(), side: THREE.BackSide, fog: false, depthWrite: false })
             );
-            skyDome.position.set(0, 20, 180);
+            skyDome.position.set(0, 45, 350);
             scene.add(skyDome);
 
             // 따뜻한 크리스마스 겨울 조명 (따뜻한 선셋 키 + 겨울 하늘 림 + 크림 헤미스피어)
             scene.add(new THREE.HemisphereLight(0xfff4e6, 0x34557a, 0.86));
             const keyLight = new THREE.DirectionalLight(0xfff0d4, 1.38);
-            keyLight.position.set(45, 90, 65);
+            keyLight.position.set(45, 110, 120);
             scene.add(keyLight);
             const rimLight = new THREE.DirectionalLight(0x8cd0ff, 0.55);
-            rimLight.position.set(-45, 42, -30);
+            rimLight.position.set(-45, 62, -30);
             scene.add(rimLight);
 
             worldGroup = new THREE.Group();
             scene.add(worldGroup);
 
-            // 흩날리는 크리스마스 눈송이
-            const snowCount = IS_MOBILE ? 420 : 780;
+            // 흩날리는 크리스마스 눈송이 (고도 0~115m, 길이 760m 커버)
+            const snowCount = IS_MOBILE ? 520 : 960;
             const sGeo = new THREE.BufferGeometry();
             const sPos = new Float32Array(snowCount * 3);
             for (let i = 0; i < snowCount; i++) {
                 sPos[i * 3] = (Math.random() - 0.5) * 95;
-                sPos[i * 3 + 1] = Math.random() * 50;
-                sPos[i * 3 + 2] = Math.random() * 390 - 15;
+                sPos[i * 3 + 1] = Math.random() * 115;
+                sPos[i * 3 + 2] = Math.random() * 780 - 20;
             }
             sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
             snowPoints = new THREE.Points(sGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.4, transparent: true, opacity: 0.82 }));
@@ -2603,6 +2881,69 @@
             if (lbl) lbl.textContent = qualityMode === 'high' ? '고화질' : '저사양';
         }
 
+        function getSegmentSurfaceY(seg, z) {
+            const y0 = (typeof seg.yStart === 'number') ? seg.yStart : (seg.y || 0);
+            const y1 = (typeof seg.yEnd === 'number') ? seg.yEnd : (seg.y || 0);
+            const span = Math.max(0.001, seg.zEnd - seg.zStart);
+            const t = Math.max(0, Math.min(1, (z - seg.zStart) / span));
+            return { y: y0 + (y1 - y0) * t, slope: (y1 - y0) / span };
+        }
+
+        function getMapGroundInfo(mapCfg, x, z) {
+            if (!mapCfg) return { y: 0, slope: 0 };
+            const holePads = mapCfg.holePads;
+            let onHolePad = false;
+            if (holePads && holePads.length > 0) {
+                for (let i = 0; i < holePads.length; i++) {
+                    const p = holePads[i];
+                    if (Math.abs(x - p.x) <= p.halfW && Math.abs(z - p.z) <= p.halfL) {
+                        onHolePad = true;
+                        break;
+                    }
+                }
+            }
+            const holes = mapCfg.holes;
+            if (!onHolePad && holes && holes.length > 0) {
+                for (let i = 0; i < holes.length; i++) {
+                    const h = holes[i];
+                    if (Math.abs(x - h.x) < (h.halfW - 0.35) && Math.abs(z - h.z) < (h.halfL - 0.35)) {
+                        return null;
+                    }
+                }
+            }
+            for (let i = 0; i < mapCfg.segments.length; i++) {
+                const s = mapCfg.segments[i];
+                const xc = s.xCenter || 0;
+                if (z >= s.zStart && z <= s.zEnd && Math.abs(x - xc) <= s.halfWidth) {
+                    return getSegmentSurfaceY(s, z);
+                }
+            }
+            return null;
+        }
+
+        function makeBrakeSignTexture(text) {
+            const c = document.createElement('canvas');
+            c.width = 512; c.height = 128;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#f4c542';
+            ctx.fillRect(0, 0, 512, 128);
+            ctx.fillStyle = '#c52233';
+            for (let x = -128; x < 640; x += 48) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0); ctx.lineTo(x + 22, 0); ctx.lineTo(x + 2, 18); ctx.lineTo(x - 20, 18); ctx.closePath(); ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(x, 110); ctx.lineTo(x + 22, 110); ctx.lineTo(x + 2, 128); ctx.lineTo(x - 20, 128); ctx.closePath(); ctx.fill();
+            }
+            ctx.fillStyle = '#172822';
+            ctx.font = '900 44px "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text || '브레이크 주의!', 256, 65);
+            const tex = new THREE.CanvasTexture(c);
+            tex.needsUpdate = true;
+            return tex;
+        }
+
         function buildFallGuysMap(mapCfg) {
             app.map = mapCfg;
             while (worldGroup.children.length > 0) worldGroup.remove(worldGroup.children[0]);
@@ -2612,11 +2953,14 @@
             pusherMeshList.length = 0;
             turntableMeshList.length = 0;
             pendulumMeshList.length = 0;
+            snowballMeshList.length = 0;
+            skiLiftGondolas.length = 0;
             spinningFans.length = 0;
             floatingProps.length = 0;
 
             const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xd99b26, metalness: 0.55, roughness: 0.24 });
             const warmBulbMat = new THREE.MeshStandardMaterial({ color: 0xfff0b3, emissive: 0xffc640, emissiveIntensity: 1.05, roughness: 0.16 });
+            const dangerRimMat = new THREE.MeshStandardMaterial({ color: 0xd92638, emissive: 0x6b0b15, emissiveIntensity: 0.45, roughness: 0.25 });
             const bulbGeo = new THREE.SphereGeometry(0.38, 10, 10);
 
             const deckTexByStyle = {
@@ -2629,44 +2973,136 @@
                 finish: texCache.finishDeck
             };
 
-            // 1) 브러시드 골드 테두리 + 따뜻한 페어리 전구가 박힌 크리스마스 플랫폼 (xCenter 오프셋/갈림길 지원!)
-            mapCfg.segments.forEach(seg => {
-                const len = seg.zEnd - seg.zStart;
-                const width = seg.halfWidth * 2;
-                const midZ = (seg.zStart + seg.zEnd) / 2;
-                const xc = seg.xCenter || 0;
+            const addSlopedDeckPatch = (x0, x1, z0, z1, seg, isOuterBorder = false) => {
+                const w = x1 - x0;
+                const len = z1 - z0;
+                if (w < 0.15 || len < 0.15) return;
+                const y0 = getSegmentSurfaceY(seg, z0).y;
+                const y1 = getSegmentSurfaceY(seg, z1).y;
+                const dy = y1 - y0;
+                const hyp = Math.hypot(len, dy);
+                const pitch = Math.atan2(-dy, len);
+                const midX = (x0 + x1) / 2;
+                const midY = (y0 + y1) / 2;
+                const midZ = (z0 + z1) / 2;
 
-                const goldBase = new THREE.Mesh(new THREE.BoxGeometry(width + 1.1, 1.4, len + 0.5), goldTrimMat);
-                goldBase.position.set(xc, seg.y - 0.72, midZ);
-                worldGroup.add(goldBase);
+                const g = new THREE.Group();
+                g.position.set(midX, midY, midZ);
+                g.rotation.x = pitch;
+
+                const goldBase = new THREE.Mesh(
+                    new THREE.BoxGeometry(w + (isOuterBorder ? 1.1 : 0.04), 1.38, hyp + 0.08),
+                    goldTrimMat
+                );
+                goldBase.position.y = -0.72;
+                g.add(goldBase);
 
                 const topTex = (deckTexByStyle[seg.style] || texCache.startDeck).clone();
                 topTex.needsUpdate = true;
-                topTex.repeat.set(1, Math.max(1, Math.round(len / 14)));
+                topTex.repeat.set(Math.max(0.4, w / 24), Math.max(0.4, hyp / 14));
                 const topPad = new THREE.Mesh(
-                    new THREE.BoxGeometry(width - 0.15, 0.24, len - 0.15),
+                    new THREE.BoxGeometry(w - (isOuterBorder ? 0.12 : 0.02), 0.24, hyp + 0.04),
                     new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.22, metalness: 0.05 })
                 );
-                topPad.position.set(xc, seg.y - 0.01, midZ);
-                worldGroup.add(topPad);
+                topPad.position.y = -0.01;
+                g.add(topPad);
+                worldGroup.add(g);
+            };
+
+            // 1) 브러시드 골드 테두리 + 경사(내리막) + 실제 관통 구멍이 뚫린 크리스마스 플랫폼!
+            const allHoles = mapCfg.holes || [];
+            mapCfg.segments.forEach(seg => {
+                const len = seg.zEnd - seg.zStart;
+                const xc = seg.xCenter || 0;
+                const segXMin = xc - seg.halfWidth;
+                const segXMax = xc + seg.halfWidth;
+
+                const segHoles = allHoles.filter(h =>
+                    (h.z + h.halfL) > seg.zStart + 0.05 && (h.z - h.halfL) < seg.zEnd - 0.05 &&
+                    (h.x + h.halfW) > segXMin + 0.05 && (h.x - h.halfW) < segXMax - 0.05
+                );
+
+                if (segHoles.length === 0) {
+                    addSlopedDeckPatch(segXMin, segXMax, seg.zStart, seg.zEnd, seg, true);
+                } else {
+                    // 구멍 경계에 맞춰 Z-띠와 X-조각으로 정밀 분할 -> 진짜 뻥 뚫린 구멍 렌더링!
+                    const zCuts = [seg.zStart, seg.zEnd];
+                    segHoles.forEach(h => {
+                        const a = Math.max(seg.zStart, h.z - h.halfL);
+                        const b = Math.min(seg.zEnd, h.z + h.halfL);
+                        zCuts.push(a, b);
+                    });
+                    zCuts.sort((a, b) => a - b);
+                    const uniqueZ = [];
+                    zCuts.forEach(v => { if (!uniqueZ.length || v - uniqueZ[uniqueZ.length - 1] > 0.05) uniqueZ.push(v); });
+
+                    for (let zi = 0; zi < uniqueZ.length - 1; zi++) {
+                        const za = uniqueZ[zi], zb = uniqueZ[zi + 1];
+                        const zMid = (za + zb) / 2;
+                        const activeHoles = segHoles
+                            .filter(h => zMid > h.z - h.halfL && zMid < h.z + h.halfL)
+                            .sort((a, b) => a.x - b.x);
+
+                        if (activeHoles.length === 0) {
+                            addSlopedDeckPatch(segXMin, segXMax, za, zb, seg, false);
+                        } else {
+                            let curX = segXMin;
+                            activeHoles.forEach(h => {
+                                const hx0 = Math.max(segXMin, h.x - h.halfW);
+                                const hx1 = Math.min(segXMax, h.x + h.halfW);
+                                if (hx0 > curX + 0.1) addSlopedDeckPatch(curX, hx0, za, zb, seg, false);
+                                curX = Math.max(curX, hx1);
+                            });
+                            if (segXMax > curX + 0.1) addSlopedDeckPatch(curX, segXMax, za, zb, seg, false);
+                        }
+                    }
+
+                    // 각 구멍 테두리에 빨간 경고 몰딩 프레임 추가 (모든 구멍은 투명 살얼음 없이 실제 열린 구멍!)
+                    segHoles.forEach(h => {
+                        const hz0 = Math.max(seg.zStart, h.z - h.halfL);
+                        const hz1 = Math.min(seg.zEnd, h.z + h.halfL);
+                        const y0 = getSegmentSurfaceY(seg, hz0).y;
+                        const y1 = getSegmentSurfaceY(seg, hz1).y;
+                        const dy = y1 - y0;
+                        const hLen = hz1 - hz0;
+                        const hyp = Math.hypot(hLen, dy);
+                        const pitch = Math.atan2(-dy, hLen);
+                        const rimG = new THREE.Group();
+                        rimG.position.set(h.x, (y0 + y1) / 2 + 0.16, (hz0 + hz1) / 2);
+                        rimG.rotation.x = pitch;
+                        const rw = h.halfW * 2;
+                        const frontBar = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.5, 0.24, 0.34), dangerRimMat);
+                        frontBar.position.z = -hyp / 2;
+                        const backBar = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.5, 0.24, 0.34), dangerRimMat);
+                        backBar.position.z = hyp / 2;
+                        const leftBar = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, hyp + 0.3), dangerRimMat);
+                        leftBar.position.x = -h.halfW;
+                        const rightBar = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, hyp + 0.3), dangerRimMat);
+                        rightBar.position.x = h.halfW;
+                        rimG.add(frontBar, backBar, leftBar, rightBar);
+                        worldGroup.add(rimG);
+                    });
+                }
 
                 if (seg.style !== 'bridge') {
-                    const step = 7.0;
+                    const step = 7.5;
                     for (let bz = seg.zStart + 3; bz <= seg.zEnd - 2; bz += step) {
+                        const by = getSegmentSurfaceY(seg, bz).y;
                         [xc - seg.halfWidth - 0.4, xc + seg.halfWidth + 0.4].forEach(bx => {
                             const bulb = new THREE.Mesh(bulbGeo, warmBulbMat);
                             bulb.scale.set(0.85, 0.85, 1.0);
-                            bulb.position.set(bx, seg.y - 0.16, bz);
+                            bulb.position.set(bx, by - 0.16, bz);
                             worldGroup.add(bulb);
                         });
                     }
-                    if (seg.zone === 4 || seg.zone === 5 || seg.zone === 1 || seg.xCenter) {
-                        const fanZList = len > 25 ? [seg.zStart + len * 0.28, seg.zStart + len * 0.72] : [midZ];
+                    if (segHoles.length === 0 && (seg.zone === 4 || seg.zone === 5 || seg.zone === 1 || seg.xCenter)) {
+                        const fanZList = len > 25 ? [seg.zStart + len * 0.28, seg.zStart + len * 0.72] : [(seg.zStart + seg.zEnd) / 2];
                         const fanOffsets = seg.halfWidth < 6.5 ? [0] : [-seg.halfWidth * 0.52, seg.halfWidth * 0.52];
                         fanZList.forEach(fz => {
+                            const fy = getSegmentSurfaceY(seg, fz).y;
                             fanOffsets.forEach(fx => {
                                 const fan = createUnderPlatformFan();
-                                fan.position.set(xc + fx, seg.y - 1.3, fz);
+                                fan.position.set(xc + fx, fy - 1.3, fz);
                                 worldGroup.add(fan);
                             });
                         });
@@ -2674,77 +3110,436 @@
                 }
             });
 
+            // 급경사/구멍 구간 브레이크 경고 게이트 (맵 3 눈사태 급경사 코스)
+            (mapCfg.brakeSigns || []).forEach(sign => {
+                const sy = sign.y || 0;
+                const poleMat = new THREE.MeshStandardMaterial({ map: texCache.candyPole, roughness: 0.26 });
+                [-12.2, 12.2].forEach(px => {
+                    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 7.2, 10), poleMat);
+                    p.position.set(px, sy + 3.6, sign.z);
+                    worldGroup.add(p);
+                });
+                const signMat = new THREE.MeshBasicMaterial({ map: makeBrakeSignTexture(sign.text) });
+                const board = new THREE.Mesh(new THREE.BoxGeometry(11.0, 2.5, 0.35), [
+                    goldTrimMat, goldTrimMat, goldTrimMat, goldTrimMat, signMat, signMat
+                ]);
+                board.position.set(0, sy + 6.4, sign.z);
+                worldGroup.add(board);
+                const bar = new THREE.Mesh(new THREE.BoxGeometry(25.0, 0.35, 0.35), goldTrimMat);
+                bar.position.set(0, sy + 6.4, sign.z);
+                worldGroup.add(bar);
+            });
+
+            // 1-A) 큰 구멍 한가운데 지름길 부스터 발판 (황금 화살표 부스터 + 모서리 전구 + 회전 팬!)
+            const holeBoostMat = new THREE.MeshStandardMaterial({
+                map: texCache.boostPad, emissive: 0xd97706, emissiveIntensity: 0.36, roughness: 0.2, metalness: 0.12
+            });
+            (mapCfg.holePads || []).forEach(pad => {
+                const seg = mapCfg.segments.find(s => pad.z >= s.zStart && pad.z <= s.zEnd);
+                if (!seg) return;
+                const z0 = pad.z - pad.halfL;
+                const z1 = pad.z + pad.halfL;
+                const y0 = getSegmentSurfaceY(seg, z0).y;
+                const y1 = getSegmentSurfaceY(seg, z1).y;
+                const dy = y1 - y0;
+                const pLen = z1 - z0;
+                const hyp = Math.hypot(pLen, dy);
+                const pitch = Math.atan2(-dy, pLen);
+                const pw = pad.halfW * 2;
+
+                const pg = new THREE.Group();
+                pg.position.set(pad.x, (y0 + y1) / 2, pad.z);
+                pg.rotation.x = pitch;
+
+                const base = new THREE.Mesh(new THREE.BoxGeometry(pw + 0.6, 1.15, hyp + 0.6), goldTrimMat);
+                base.position.y = -0.62;
+                const top = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.24, hyp), holeBoostMat);
+                top.position.y = 0.03;
+                pg.add(base, top);
+
+                // 발판 네 모서리 황금 전구
+                [-pad.halfW - 0.18, pad.halfW + 0.18].forEach(bx => {
+                    [-hyp / 2, hyp / 2].forEach(bz => {
+                        const orb = new THREE.Mesh(bulbGeo, warmBulbMat);
+                        orb.scale.setScalar(0.75);
+                        orb.position.set(bx, 0.16, bz);
+                        pg.add(orb);
+                    });
+                });
+                worldGroup.add(pg);
+
+                const fan = createUnderPlatformFan();
+                fan.scale.setScalar(0.78);
+                fan.position.set(pad.x, (y0 + y1) / 2 - 1.25, pad.z);
+                worldGroup.add(fan);
+            });
+
+            // 1-A2) 맵 3 전용 알파인 스키장 배경 (설산 봉우리 · 통나무 산장 · 스키 리프트 곤돌라 · 슬라럼 깃발 · 얼음 터널 · 눈덩이!)
+            if (mapCfg.theme === 'downhill') {
+                const rockMat = new THREE.MeshStandardMaterial({ color: 0x627c96, roughness: 0.82, flatShading: true });
+                const snowPeakMat = new THREE.MeshStandardMaterial({ color: 0xf7fbff, roughness: 0.48, flatShading: true });
+                const logMat = new THREE.MeshStandardMaterial({ color: 0x6b3e26, roughness: 0.75 });
+                const roofMat = new THREE.MeshStandardMaterial({ color: 0xa62632, roughness: 0.55 });
+                const winGlowMat = new THREE.MeshStandardMaterial({ color: 0xffe48f, emissive: 0xffb833, emissiveIntensity: 1.1, roughness: 0.2 });
+                const steelMat = new THREE.MeshStandardMaterial({ color: 0x2c3e50, roughness: 0.45, metalness: 0.5 });
+
+                // (1) 거대한 설산 봉우리 & 눈 덮인 산등성이
+                for (let pz = 20; pz <= 700; pz += 68) {
+                    const seg = mapCfg.segments.find(s => pz >= s.zStart && pz <= s.zEnd);
+                    const refY = seg ? getSegmentSurfaceY(seg, pz).y : 0;
+                    [-1, 1].forEach((side, sIdx) => {
+                        const pk = new THREE.Group();
+                        const h = 34 + ((pz * 13 + sIdx * 19) % 26);
+                        const r = 18 + ((pz * 7 + sIdx * 11) % 12);
+                        const body = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), rockMat);
+                        body.position.y = h / 2;
+                        const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.52, h * 0.46, 6), snowPeakMat);
+                        cap.position.y = h * 0.78;
+                        pk.add(body, cap);
+                        pk.rotation.y = (pz * 0.07 + sIdx);
+                        pk.position.set(side * (46 + ((pz + sIdx * 17) % 22)), refY - 26, pz);
+                        worldGroup.add(pk);
+                    });
+                }
+
+                // (2) 따뜻한 불빛이 켜진 통나무 산장(오두막)
+                [92, 224, 385, 535, 650].forEach((cz, idx) => {
+                    const seg = mapCfg.segments.find(s => cz >= s.zStart && cz <= s.zEnd);
+                    const refY = seg ? getSegmentSurfaceY(seg, cz).y : 0;
+                    const side = idx % 2 === 0 ? -1 : 1;
+                    const ch = new THREE.Group();
+                    const snowBase = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 5.2, 3.0, 12), snowPeakMat);
+                    snowBase.position.y = -1.5;
+                    const cabin = new THREE.Mesh(new THREE.BoxGeometry(6.8, 4.4, 6.2), logMat);
+                    cabin.position.y = 2.2;
+                    const roof = new THREE.Mesh(new THREE.ConeGeometry(5.8, 3.4, 4), roofMat);
+                    roof.rotation.y = Math.PI / 4;
+                    roof.position.y = 6.0;
+                    const snowRoof = new THREE.Mesh(new THREE.ConeGeometry(5.5, 2.2, 4), snowPeakMat);
+                    snowRoof.rotation.y = Math.PI / 4;
+                    snowRoof.position.y = 6.7;
+                    const chimney = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.4, 1.1), rockMat);
+                    chimney.position.set(1.8, 6.2, -1.0);
+                    const w1 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.3, 0.2), winGlowMat);
+                    w1.position.set(-1.5, 2.4, -3.12);
+                    const w2 = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.3, 0.2), winGlowMat);
+                    w2.position.set(1.5, 2.4, -3.12);
+                    const wSide = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.4, 1.8), winGlowMat);
+                    wSide.position.set(-side * 3.42, 2.4, 0);
+                    const sidePine = createChristmasTree(0.9, false);
+                    sidePine.position.set(side * 4.5, 0, -1.8);
+                    ch.add(snowBase, cabin, roof, snowRoof, chimney, w1, w2, wSide, sidePine);
+                    ch.position.set(side * 30.5, refY - 0.8, cz);
+                    worldGroup.add(ch);
+                });
+
+                // (3) 슬로프 오른쪽을 따라 움직이는 스키 리프트 & 곤돌라!
+                const liftX = 25.5;
+                const liftZ0 = 0, liftY0 = 96;
+                const liftZ1 = 700, liftY1 = 14;
+                const liftLen = Math.hypot(liftZ1 - liftZ0, liftY1 - liftY0);
+                const liftPitch = Math.atan2(-(liftY1 - liftY0), liftZ1 - liftZ0);
+                const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, liftLen, 6), steelMat);
+                cable.position.set(liftX, (liftY0 + liftY1) / 2, (liftZ0 + liftZ1) / 2);
+                cable.rotation.x = Math.PI / 2 + liftPitch;
+                worldGroup.add(cable);
+                for (let tz = 30; tz <= 690; tz += 110) {
+                    const tFrac = (tz - liftZ0) / (liftZ1 - liftZ0);
+                    const topY = liftY0 + (liftY1 - liftY0) * tFrac;
+                    const seg = mapCfg.segments.find(s => tz >= s.zStart && tz <= s.zEnd);
+                    const baseY = (seg ? getSegmentSurfaceY(seg, tz).y : 0) - 4;
+                    const th = Math.max(8, topY - baseY);
+                    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.52, th, 8), steelMat);
+                    tower.position.set(liftX, baseY + th / 2, tz);
+                    const arm = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.35, 0.4), steelMat);
+                    arm.position.set(liftX - 0.6, topY, tz);
+                    worldGroup.add(tower, arm);
+                }
+                const gondCols = [0xc52233, 0x1d6346, 0xe6ad2e, 0x2596be];
+                for (let gi = 0; gi < 8; gi++) {
+                    const gg = new THREE.Group();
+                    const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.4, 6), steelMat);
+                    hanger.position.y = -1.2;
+                    const pod = new THREE.Mesh(
+                        new THREE.BoxGeometry(2.1, 2.2, 2.6),
+                        new THREE.MeshStandardMaterial({ color: gondCols[gi % gondCols.length], roughness: 0.25, metalness: 0.15 })
+                    );
+                    pod.position.y = -3.1;
+                    const glass = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.95, 1.8), winGlowMat);
+                    glass.position.y = -2.8;
+                    gg.add(hanger, pod, glass);
+                    worldGroup.add(gg);
+                    skiLiftGondolas.push({
+                        mesh: gg,
+                        offset: gi / 8,
+                        dir: gi % 2 === 0 ? 1 : -1,
+                        x: liftX + (gi % 2 === 0 ? -1.4 : 1.0),
+                        z0: liftZ0, y0: liftY0, z1: liftZ1, y1: liftY1
+                    });
+                }
+
+                // (4) 스키 슬라럼 깃발 게이트 (좌·우 가장자리 속도감 강조!)
+                const redFlagMat = new THREE.MeshStandardMaterial({ color: 0xd62839, roughness: 0.35, side: THREE.DoubleSide });
+                const greenFlagMat = new THREE.MeshStandardMaterial({ color: 0x1d6346, roughness: 0.35, side: THREE.DoubleSide });
+                const poleGeo = new THREE.CylinderGeometry(0.09, 0.11, 3.8, 6);
+                const flagGeo = new THREE.PlaneGeometry(1.5, 1.0);
+                for (let fz = 26; fz <= 690; fz += 28) {
+                    const seg = mapCfg.segments.find(s => fz >= s.zStart + 2 && fz <= s.zEnd - 2);
+                    if (!seg) continue;
+                    const fy = getSegmentSurfaceY(seg, fz).y;
+                    const fx = seg.halfWidth - 1.1;
+                    const isRed = (Math.floor(fz / 28) % 2 === 0);
+                    [-fx, fx].forEach(sx => {
+                        const fg = new THREE.Group();
+                        const pole = new THREE.Mesh(poleGeo, snowPeakMat);
+                        pole.position.y = 1.9;
+                        const banner = new THREE.Mesh(flagGeo, isRed ? redFlagMat : greenFlagMat);
+                        banner.position.set(sx < 0 ? 0.78 : -0.78, 3.15, 0);
+                        fg.add(pole, banner);
+                        fg.position.set(sx, fy, fz);
+                        worldGroup.add(fg);
+                    });
+                }
+
+                // (5) 2구간 반투명 얼음 아치 터널 (iceTunnels)
+                const iceArchMat = new THREE.MeshStandardMaterial({
+                    color: 0xbde8ff, emissive: 0x3b9bd6, emissiveIntensity: 0.25,
+                    transparent: true, opacity: 0.62, roughness: 0.15, metalness: 0.12
+                });
+                (mapCfg.iceTunnels || []).forEach(tun => {
+                    for (let tz = tun.zStart; tz <= tun.zEnd; tz += 9) {
+                        const seg = mapCfg.segments.find(s => tz >= s.zStart && tz <= s.zEnd);
+                        if (!seg) continue;
+                        const ty = getSegmentSurfaceY(seg, tz).y;
+                        const rib = new THREE.Mesh(new THREE.TorusGeometry(seg.halfWidth + 0.2, 0.95, 8, 22, Math.PI), iceArchMat);
+                        rib.position.set(0, ty - 0.5, tz);
+                        worldGroup.add(rib);
+                        for (let a = 0.25; a <= 0.75; a += 0.125) {
+                            const ang = Math.PI * a;
+                            const orb = new THREE.Mesh(bulbGeo, warmBulbMat);
+                            orb.scale.setScalar(0.95);
+                            orb.position.set(Math.cos(ang) * (seg.halfWidth - 0.6), ty - 0.5 + Math.sin(ang) * (seg.halfWidth - 0.6), tz);
+                            worldGroup.add(orb);
+                        }
+                    }
+                });
+
+                // (6) 4구간 노을빛 산골 나무 전구 아치
+                [462, 508, 554].forEach(az => {
+                    const seg = mapCfg.segments.find(s => az >= s.zStart && az <= s.zEnd);
+                    if (!seg) return;
+                    const ay = getSegmentSurfaceY(seg, az).y;
+                    const hw = seg.halfWidth + 0.3;
+                    [-hw, hw].forEach(px => {
+                        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 11.0, 8), logMat);
+                        post.position.set(px, ay + 5.5, az);
+                        worldGroup.add(post);
+                    });
+                    const cross = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 1.4, 0.85, 0.85), logMat);
+                    cross.position.set(0, ay + 10.6, az);
+                    worldGroup.add(cross);
+                    for (let gx = -hw + 2; gx <= hw - 2; gx += 3.5) {
+                        const dip = Math.cos((gx / hw) * (Math.PI / 2)) * 1.4;
+                        const bulb = new THREE.Mesh(bulbGeo, warmBulbMat);
+                        bulb.scale.setScalar(1.0);
+                        bulb.position.set(gx, ay + 10.1 - dip, az);
+                        worldGroup.add(bulb);
+                    }
+                });
+            }
+
+            // (7) 굴러 내려오는 거대 눈덩이 (눈사태!)
+            if ((mapCfg.snowballs || []).length > 0) {
+                const sbMat = new THREE.MeshStandardMaterial({ color: 0xf4f9ff, roughness: 0.42, metalness: 0.05, flatShading: true });
+                const sbChunkMat = new THREE.MeshStandardMaterial({ color: 0xd0e6f7, roughness: 0.6, flatShading: true });
+                mapCfg.snowballs.forEach(lane => {
+                    for (let b = 0; b < (lane.count || 1); b++) {
+                        const g = new THREE.Group();
+                        const core = new THREE.Mesh(new THREE.IcosahedronGeometry(lane.radius, 1), sbMat);
+                        g.add(core);
+                        for (let k = 0; k < 4; k++) {
+                            const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(lane.radius * 0.34, 0), sbChunkMat);
+                            const ang = (k / 4) * Math.PI * 2;
+                            chunk.position.set(Math.cos(ang) * lane.radius * 0.72, Math.sin(ang) * lane.radius * 0.5, (k % 2 === 0 ? 1 : -1) * lane.radius * 0.45);
+                            g.add(chunk);
+                        }
+                        worldGroup.add(g);
+                        snowballMeshList.push({ mesh: g, lane, idx: b });
+                    }
+                });
+            }
+
+            // 1-B) 크리스마스 숲 미로 풀숲 벽 & 울창한 크리스마스 트리 숲!
+            if ((mapCfg.mazeWalls || []).length > 0) {
+                const hedgeCv = document.createElement('canvas');
+                hedgeCv.width = 256; hedgeCv.height = 256;
+                const hctx = hedgeCv.getContext('2d');
+                hctx.fillStyle = '#154d33';
+                hctx.fillRect(0, 0, 256, 256);
+                for (let i = 0; i < 420; i++) {
+                    const lx = (i * 73) % 256;
+                    const ly = (i * 131) % 256;
+                    hctx.fillStyle = (i % 3 === 0) ? '#1f6e49' : (i % 3 === 1 ? '#0f3c26' : '#2a8458');
+                    hctx.beginPath();
+                    hctx.arc(lx, ly, 7 + (i % 6), 0, Math.PI * 2);
+                    hctx.fill();
+                }
+                // 빨간 호랑가시 열매 & 반짝이는 골드 전구 점
+                for (let i = 0; i < 28; i++) {
+                    const bx = (i * 97 + 19) % 256;
+                    const by = (i * 53 + 23) % 256;
+                    hctx.fillStyle = (i % 2 === 0) ? '#d62839' : '#ffd86b';
+                    hctx.beginPath();
+                    hctx.arc(bx, by, 3.6, 0, Math.PI * 2);
+                    hctx.fill();
+                }
+                const hedgeTex = new THREE.CanvasTexture(hedgeCv);
+                hedgeTex.wrapS = THREE.RepeatWrapping;
+                hedgeTex.wrapT = THREE.RepeatWrapping;
+                if (renderer && renderer.capabilities) {
+                    hedgeTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy() || 1);
+                }
+
+                const snowCapMat = new THREE.MeshStandardMaterial({ color: 0xf4f9f6, roughness: 0.55 });
+                const bushMat1 = new THREE.MeshStandardMaterial({ color: 0x1b6342, roughness: 0.65 });
+                const bushMat2 = new THREE.MeshStandardMaterial({ color: 0x12472e, roughness: 0.7 });
+                const bushGeo = new THREE.SphereGeometry(1.15, 8, 7);
+
+                mapCfg.mazeWalls.forEach((w, idx) => {
+                    const ww = w.halfW * 2;
+                    const wl = w.halfL * 2;
+                    const wh = w.height || 4.2;
+                    const tClone = hedgeTex.clone();
+                    tClone.needsUpdate = true;
+                    tClone.repeat.set(Math.max(1, Math.round(Math.max(ww, wl) / 4.5)), Math.max(1, Math.round(wh / 3.5)));
+                    const wallMat = new THREE.MeshStandardMaterial({ map: tClone, roughness: 0.72, metalness: 0.04 });
+
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, wl), wallMat);
+                    body.position.set(w.x, wh / 2, w.z);
+                    worldGroup.add(body);
+
+                    // 윗면 눈 덮인 생울타리 크라운
+                    const cap = new THREE.Mesh(new THREE.BoxGeometry(ww + 0.16, 0.34, wl + 0.16), snowCapMat);
+                    cap.position.set(w.x, wh + 0.14, w.z);
+                    worldGroup.add(cap);
+
+                    // 긴 벽 위를 따라 봉긋한 풀숲 덤불 & 크리스마스 트리 식재!
+                    const isHoriz = ww >= wl;
+                    const span = isHoriz ? ww : wl;
+                    const treeStep = w.isPerimeter ? 8.5 : 10.5;
+                    const bushStep = 4.6;
+                    for (let d = -span / 2 + 1.8; d <= span / 2 - 1.2; d += bushStep) {
+                        const bx = isHoriz ? (w.x + d) : w.x;
+                        const bz = isHoriz ? w.z : (w.z + d);
+                        const puff = new THREE.Mesh(bushGeo, ((Math.round(d) + idx) % 2 === 0) ? bushMat1 : bushMat2);
+                        puff.scale.set(1.05, 0.72, 1.05);
+                        puff.position.set(bx, wh + 0.25, bz);
+                        worldGroup.add(puff);
+                    }
+                    for (let d = -span / 2 + 2.2; d <= span / 2 - 1.5; d += treeStep) {
+                        const tx = isHoriz ? (w.x + d) : w.x;
+                        const tz = isHoriz ? w.z : (w.z + d);
+                        const tr = createChristmasTree(w.isPerimeter ? 0.85 : 0.62, false);
+                        tr.position.set(tx, wh + 0.12, tz);
+                        worldGroup.add(tr);
+                    }
+                });
+
+                // 미로 바깥 외곽을 울창하게 감싸는 대형 크리스마스 트리 숲!
+                const outerForestX = ((mapCfg.segments[1] && mapCfg.segments[1].halfWidth) || 26.8) + 4.2;
+                for (let tz = -4; tz <= (mapCfg.finishZ || 91) + 26; tz += 12) {
+                    [-outerForestX, outerForestX].forEach((fx, sIdx) => {
+                        const bigTree = createChristmasTree(1.35 + ((Math.floor(tz / 12) + sIdx) % 2) * 0.25, true);
+                        bigTree.position.set(fx, -0.4, tz);
+                        worldGroup.add(bigTree);
+                    });
+                }
+            }
+
             // 2) 출발 광장 크리스마스 트리 · 선물 상자 · 리스 게이트
-            [-12.2, 12.2].forEach((sx, idx) => {
+            const startSeg = mapCfg.segments[0];
+            const startHalfW = startSeg ? startSeg.halfWidth : 14.0;
+            const startY11 = startSeg ? getSegmentSurfaceY(startSeg, 11).y : 0;
+            const startYBack = startSeg ? getSegmentSurfaceY(startSeg, -6).y : 0;
+            [-(startHalfW - 1.4), (startHalfW - 1.4)].forEach((sx, idx) => {
                 const startTree = createChristmasTree(0.95, true);
-                startTree.position.set(sx + (sx > 0 ? 1.8 : -1.8), 0.05, 11);
+                startTree.position.set(sx + (sx > 0 ? 1.8 : -1.8), startY11 + 0.05, 11);
                 worldGroup.add(startTree);
 
-                const sideGift1 = createGiftBox(1.9, 1.7, 1.9, idx === 0 ? 0xc52233 : 0x1d6346, 0xf7c948);
-                sideGift1.position.set(sx, 0.08, 28);
-                sideGift1.rotation.y = idx === 0 ? 0.3 : -0.35;
-                const sideGift2 = createGiftBox(1.35, 1.25, 1.35, 0xfbf8f2, 0xc52233);
-                sideGift2.position.set(sx + (sx > 0 ? -0.4 : 0.4), 1.78, 28.2);
-                sideGift2.rotation.y = -0.25;
-                worldGroup.add(sideGift1, sideGift2);
+                if (mapCfg.theme !== 'downhill' && mapCfg.theme !== 'maze') {
+                    const sideGift1 = createGiftBox(1.9, 1.7, 1.9, idx === 0 ? 0xc52233 : 0x1d6346, 0xf7c948);
+                    sideGift1.position.set(sx, 0.08, 28);
+                    sideGift1.rotation.y = idx === 0 ? 0.3 : -0.35;
+                    const sideGift2 = createGiftBox(1.35, 1.25, 1.35, 0xfbf8f2, 0xc52233);
+                    sideGift2.position.set(sx + (sx > 0 ? -0.4 : 0.4), 1.78, 28.2);
+                    sideGift2.rotation.y = -0.25;
+                    worldGroup.add(sideGift1, sideGift2);
+                }
             });
 
             // 출발선 뒤쪽 산타 마을 장식 울타리 + 트리 2그루
-            [-10, 10].forEach(bx => {
+            [-10.5, 10.5].forEach(bx => {
                 const backTree = createChristmasTree(0.85, false);
-                backTree.position.set(bx, 0.05, -4.5);
+                backTree.position.set(bx, startYBack + 0.05, -6.5);
                 worldGroup.add(backTree);
             });
 
-            // 3) 구역 체크포인트 캔디 아치 + 중앙 리스 + 양옆 크리스마스 트리 & 선물 상자
+            // 3) 구역 체크포인트 캔디 아치 + 중앙 리스 + 양옆 크리스마스 트리 & 선물 상자 (코스 폭 자동 맞춤!)
             mapCfg.checkpoints.forEach((cp, idx) => {
                 if (idx === 0) return;
+                const cpy = cp.y || 0;
+                const cpSeg = mapCfg.segments.find(s => cp.z >= s.zStart && cp.z <= s.zEnd);
+                const archHalfW = cpSeg ? (cpSeg.halfWidth + 0.2) : 12.4;
                 const poleMat = new THREE.MeshStandardMaterial({ map: texCache.candyPole, roughness: 0.26 });
-                [-12.4, 12.4].forEach(px => {
+                [-archHalfW, archHalfW].forEach(px => {
                     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.45, 9.0, 12), poleMat);
-                    pole.position.set(px, 4.5, cp.z);
+                    pole.position.set(px, cpy + 4.5, cp.z);
                     worldGroup.add(pole);
 
-                    // 아치 옆 크리스마스 트리 & 선물 상자 장식
                     const tree = createChristmasTree(0.88, true);
-                    tree.position.set(px > 0 ? px + 3.0 : px - 3.0, -0.3, cp.z);
+                    tree.position.set(px > 0 ? px + 3.0 : px - 3.0, cpy - 0.3, cp.z);
                     worldGroup.add(tree);
                 });
                 const arch = new THREE.Mesh(
-                    new THREE.BoxGeometry(25.8, 1.0, 0.8),
+                    new THREE.BoxGeometry(archHalfW * 2 + 1.0, 1.0, 0.8),
                     new THREE.MeshStandardMaterial({ color: 0x1d6346, roughness: 0.35 })
                 );
-                arch.position.set(0, 8.9, cp.z);
+                arch.position.set(0, cpy + 8.9, cp.z);
                 worldGroup.add(arch);
 
-                // 아치 위 따뜻한 페어리 전구 + 중앙 대형 크리스마스 리스
-                for (let ax = -10; ax <= 10; ax += 4) {
+                for (let ax = -Math.floor(archHalfW - 2); ax <= Math.floor(archHalfW - 2); ax += 4) {
                     const orb = new THREE.Mesh(bulbGeo, warmBulbMat);
                     orb.scale.setScalar(0.8);
-                    orb.position.set(ax, 8.9, cp.z - 0.46);
+                    orb.position.set(ax, cpy + 8.9, cp.z - 0.46);
                     worldGroup.add(orb);
                 }
                 const centerWreath = createChristmasWreath(1.25);
-                centerWreath.position.set(0, 8.9, cp.z - 0.48);
+                centerWreath.position.set(0, cpy + 8.9, cp.z - 0.48);
                 worldGroup.add(centerWreath);
             });
 
-            // 코스 양옆에 띄워 둔 크리스마스 장식 눈섬 (트리 + 선물 상자)
-            [42, 90, 152, 224, 290].forEach((tz, i) => {
-                [-17.2, 17.2].forEach((tx, sideIdx) => {
-                    const island = new THREE.Group();
-                    island.position.set(tx, -0.5, tz);
-                    const base = new THREE.Mesh(
-                        new THREE.CylinderGeometry(3.4, 2.2, 1.8, 16),
-                        new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.45 })
-                    );
-                    base.position.y = -0.9;
-                    island.add(base);
-                    const t = createChristmasTree(0.82 + ((i + sideIdx) % 2) * 0.18, true);
-                    island.add(t);
-                    worldGroup.add(island);
-                });
-            });
+            // 코스 양옆에 띄워 둔 크리스마스 장식 눈섬 (폭·길이·경사 고도 자동 맞춤, 미로 맵은 외곽 숲으로 대체)
+            if (mapCfg.theme !== 'maze') {
+                const trackMaxZ = mapCfg.finishZ || 338;
+                for (let tz = 42, i = 0; tz < trackMaxZ - 18; tz += 64, i++) {
+                    const nearSeg = mapCfg.segments.find(s => tz >= s.zStart && tz <= s.zEnd);
+                    const refY = nearSeg ? getSegmentSurfaceY(nearSeg, tz).y : 0;
+                    const sideOff = nearSeg ? (nearSeg.halfWidth + 4.4) : 18.2;
+                    [-sideOff, sideOff].forEach((tx, sideIdx) => {
+                        const island = new THREE.Group();
+                        island.position.set(tx, refY - 0.5, tz);
+                        const base = new THREE.Mesh(
+                            new THREE.CylinderGeometry(3.4, 2.2, 1.8, 16),
+                            new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.45 })
+                        );
+                        base.position.y = -0.9;
+                        island.add(base);
+                        const t = createChristmasTree(0.82 + ((i + sideIdx) % 2) * 0.18, true);
+                        island.add(t);
+                        worldGroup.add(island);
+                    });
+                }
+            }
 
             // 워밍업 오너먼트 범퍼 기둥
             (mapCfg.pillars || []).forEach(pil => {
@@ -2843,22 +3638,24 @@
             const fz = mapCfg.finishZ;
             const fb = mapCfg.finishBounds || { zStart: fz - 2, zMax: fz + 27.5, xMax: 13.5 };
             const plazaEnd = fb.zMax + 2.3;
-            const plazaHalfW = 14.8;
+            const finishSeg = mapCfg.segments[mapCfg.segments.length - 1];
+            const plazaHalfW = finishSeg ? Math.max(14.8, finishSeg.halfWidth - 0.2) : 14.8;
 
             const checker = new THREE.Mesh(
-                new THREE.BoxGeometry(29.0, 0.14, 2.8),
+                new THREE.BoxGeometry(plazaHalfW * 2 - 0.6, 0.14, 2.8),
                 new THREE.MeshStandardMaterial({ map: texCache.finishChecker, roughness: 0.26 })
             );
             checker.position.set(0, 0.13, fz);
             worldGroup.add(checker);
 
             const candyMat = new THREE.MeshStandardMaterial({ map: texCache.candyPole, roughness: 0.25 });
-            [-13.4, 13.4].forEach(px => {
+            const archColX = plazaHalfW - 1.2;
+            [-archColX, archColX].forEach(px => {
                 const col = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 11.5, 14), candyMat);
                 col.position.set(px, 5.75, fz);
                 worldGroup.add(col);
             });
-            const finishBeam = new THREE.Mesh(new THREE.BoxGeometry(28.2, 1.35, 0.9), goldTrimMat);
+            const finishBeam = new THREE.Mesh(new THREE.BoxGeometry(archColX * 2 + 1.4, 1.35, 0.9), goldTrimMat);
             finishBeam.position.set(0, 11.2, fz);
             worldGroup.add(finishBeam);
             const finishWreath = createChristmasWreath(1.65);
@@ -2937,11 +3734,13 @@
                 worldGroup.add(subTree);
             });
 
-            // 5) 배경 포근한 눈구름 바다 & 공중 황금 별·오너먼트
+            // 5) 배경 포근한 눈구름 바다 & 공중 황금 별·오너먼트 (700m 장거리 코스까지 자동 확장)
             const cloudMat1 = new THREE.MeshStandardMaterial({ color: 0xf7f2ec, roughness: 0.9 });
             const cloudMat2 = new THREE.MeshStandardMaterial({ color: 0xe6edf5, roughness: 0.9 });
             const cloudGeo = new THREE.SphereGeometry(5.5, 12, 10);
-            for (let i = 0; i < (IS_MOBILE ? 24 : 44); i++) {
+            const cloudSpanZ = Math.max(380, (mapCfg.finishZ || 338) + 40);
+            const cloudCount = IS_MOBILE ? 28 : 52;
+            for (let i = 0; i < cloudCount; i++) {
                 const cl = new THREE.Group();
                 const mat = (i % 2 === 0) ? cloudMat1 : cloudMat2;
                 for (let b = 0; b < 3; b++) {
@@ -2950,20 +3749,26 @@
                     puff.scale.setScalar(0.75 + Math.random() * 0.55);
                     cl.add(puff);
                 }
-                const side = (i % 2 === 0 ? 1 : -1) * (21 + Math.random() * 48);
-                cl.position.set(side, -10 - Math.random() * 14, -10 + i * 9.5);
+                const cz = -10 + (i / cloudCount) * cloudSpanZ;
+                const nearSeg = mapCfg.segments.find(s => cz >= s.zStart && cz <= s.zEnd);
+                const refY = nearSeg ? getSegmentSurfaceY(nearSeg, cz).y : 0;
+                const side = (i % 2 === 0 ? 1 : -1) * (22 + Math.random() * 48);
+                cl.position.set(side, refY - 10 - Math.random() * 14, cz);
                 worldGroup.add(cl);
             }
 
             // 공중에 떠 있는 황금 별 & 크리스마스 오너먼트 볼
             const ornCols = [0xc52233, 0x1d6346, 0xe8ad2a, 0xfbf8f2];
-            for (let z = 18; z <= 350; z += 40) {
-                [-24, 24].forEach((bx, sideIdx) => {
-                    const col = ornCols[(Math.floor(z / 40) + sideIdx) % ornCols.length];
-                    const prop = (sideIdx === 0 && (Math.floor(z / 40) % 2 === 0))
+            const ornMaxZ = (mapCfg.finishZ || 338) + 18;
+            for (let z = 18; z <= ornMaxZ; z += 48) {
+                const nearSeg = mapCfg.segments.find(s => z >= s.zStart && z <= s.zEnd);
+                const refY = nearSeg ? getSegmentSurfaceY(nearSeg, z).y : 0;
+                [-25, 25].forEach((bx, sideIdx) => {
+                    const col = ornCols[(Math.floor(z / 48) + sideIdx) % ornCols.length];
+                    const prop = (sideIdx === 0 && (Math.floor(z / 48) % 2 === 0))
                         ? createPlumpStar(1.85, 0.86, 0.5, 0xffd23f)
                         : new THREE.Mesh(new THREE.SphereGeometry(1.75, 16, 14), new THREE.MeshStandardMaterial({ color: col, roughness: 0.22, metalness: 0.28 }));
-                    const by = 11.5 + (z % 6);
+                    const by = refY + 11.5 + (z % 6);
                     prop.position.set(bx, by, z);
                     worldGroup.add(prop);
                     floatingProps.push({ mesh: prop, baseY: by, phase: z * 0.1 + sideIdx, spin: 0.65 });
@@ -2987,7 +3792,7 @@
                 const { mesh, lane, dIdx } = deerMeshList[i];
                 const prog = ((simT * lane.speed + lane.phase * 4.0 + (dIdx * lane.span / lane.count)) % lane.span);
                 const dx = (lane.xCenter || 0) + (lane.dir > 0 ? (-lane.span / 2 + prog) : (lane.span / 2 - prog));
-                mesh.position.set(dx, 0.12 + Math.abs(Math.sin(simT * 14 + dIdx)) * 0.26, lane.z);
+                mesh.position.set(dx, (lane.y || 0) + 0.12 + Math.abs(Math.sin(simT * 14 + dIdx)) * 0.26, lane.z);
                 const legs = mesh.userData.legs;
                 if (legs) {
                     const sw = Math.sin(simT * 16 + dIdx) * 0.55;
@@ -3207,15 +4012,17 @@
             soloState.stars = [];
             soloState.gifts = [];
             soloState.nextStarAt = 1.0;
+            const startCp = app.map.checkpoints[0] || { z: 6, x: 0, y: 0 };
+            const startY = (startCp.y || 0) + 0.7;
             soloState.team = {
-                id: 1, x: 0, y: 0.7, z: 6, vx: 0, vy: 0, vz: 0, yaw: 0,
+                id: 1, x: startCp.x || 0, y: startY, z: startCp.z || 6, vx: 0, vy: 0, vz: 0, yaw: 0,
                 forwardSpeed: 0, steerAngle: 0, throttleCharge: 0, reverseCharge: 0,
                 knockbackX: 0, knockbackZ: 0, grounded: true, lastGroundedAt: performance.now(),
                 lastJumpAt: 0, hitCooldownUntil: 0, padCooldownUntil: 0, giftCooldownUntil: 0, checkpointIdx: 0, finished: false
             };
 
             const entry = ensureTeamMesh(1);
-            entry.root.position.set(0, 0.7, 6);
+            entry.root.position.set(soloState.team.x, startY, soloState.team.z);
             entry.initialized = true;
 
             document.getElementById('menu-overlay').classList.add('hidden');
@@ -3225,7 +4032,7 @@
             document.getElementById('hud-bottom').classList.remove('hidden');
             document.getElementById('live-rankings').classList.add('hidden');
             document.getElementById('racer-dock').classList.remove('hidden');
-            document.getElementById('solo-zone-dock').classList.remove('hidden');
+            document.getElementById('solo-zone-dock').classList.toggle('hidden', app.map && app.map.theme === 'maze');
             document.getElementById('saboteur-dock').classList.add('hidden');
             document.getElementById('spectator-dock').classList.add('hidden');
             document.getElementById('btn-spec-end').classList.add('hidden');
@@ -3249,18 +4056,15 @@
             }
             const cpIdx = Number(cpVal) || 0;
             const cp = app.map.checkpoints[cpIdx] || app.map.checkpoints[0];
-            t.x = cp.x || 0; t.y = 0.7; t.z = cp.z; t.vx = 0; t.vy = 0; t.vz = 0; t.yaw = 0;
+            const gInfo = getMapGroundInfo(app.map, cp.x || 0, cp.z);
+            const targetY = (gInfo ? gInfo.y : (cp.y || 0)) + 0.7;
+            t.x = cp.x || 0; t.y = targetY; t.z = cp.z; t.vx = 0; t.vy = 0; t.vz = 0; t.yaw = 0;
             t.forwardSpeed = 0; t.knockbackX = 0; t.knockbackZ = 0; t.checkpointIdx = cpIdx; t.finished = false;
         }
 
         function isOnMapGround(x, z) {
-            if (!app.map) return 0;
-            for (let i = 0; i < app.map.segments.length; i++) {
-                const s = app.map.segments[i];
-                const xc = s.xCenter || 0;
-                if (z >= s.zStart && z <= s.zEnd && Math.abs(x - xc) <= s.halfWidth) return s.y;
-            }
-            return null;
+            const g = getMapGroundInfo(app.map, x, z);
+            return g ? g.y : null;
         }
 
         function stepSoloPhysics(dt) {
@@ -3320,19 +4124,36 @@
             t.steerAngle += (steer * 0.42 - t.steerAngle) * Math.min(1, dt * 12);
             const fwdX = Math.sin(t.yaw), fwdZ = Math.cos(t.yaw);
 
+            const curGround = t.grounded ? getMapGroundInfo(cfg, t.x, t.z) : null;
+            const slope = curGround ? curGround.slope : 0;
+            const isDownhillMap = cfg.theme === 'downhill';
+            const maxFwd = isDownhillMap ? 26.0 : 13.8;
+            const maxRev = isDownhillMap ? -9.5 : -6.5;
+
             if (inp.brake) {
-                t.throttleCharge = Math.max(0, t.throttleCharge - dt * 3.5);
-                t.forwardSpeed *= Math.pow(0.03, dt);
+                t.throttleCharge = Math.max(0, t.throttleCharge - dt * 4.0);
+                t.reverseCharge = Math.max(0, t.reverseCharge - dt * 3.5);
+                t.forwardSpeed *= Math.pow(isDownhillMap ? 0.015 : 0.03, dt);
+                if (Math.abs(t.forwardSpeed) < 0.2) t.forwardSpeed = 0;
             } else {
                 t.throttleCharge = inp.accel ? Math.min(1, t.throttleCharge + dt * 0.65) : Math.max(0, t.throttleCharge - dt * 1.6);
-                t.reverseCharge = inp.reverse ? Math.min(1, t.reverseCharge + dt * 0.7) : Math.max(0, t.reverseCharge - dt * 1.8);
+                t.reverseCharge = inp.reverse ? Math.min(1, t.reverseCharge + dt * 0.85) : Math.max(0, t.reverseCharge - dt * 1.8);
                 if (inp.accel) t.forwardSpeed += (3.2 + 16.5 * Math.pow(t.throttleCharge, 1.45)) * dt;
-                if (inp.reverse) t.forwardSpeed -= (2.5 + 11.5 * Math.pow(t.reverseCharge, 1.4)) * dt;
-                if (!inp.accel && !inp.reverse) t.forwardSpeed *= Math.pow(0.22, dt);
+                if (inp.reverse) {
+                    const revPower = isDownhillMap
+                        ? (13.5 + 17.5 * Math.pow(t.reverseCharge, 1.2))
+                        : (2.5 + 11.5 * Math.pow(t.reverseCharge, 1.4));
+                    t.forwardSpeed -= revPower * dt;
+                }
+                if (t.grounded && slope < -0.02) {
+                    t.forwardSpeed += Math.abs(slope) * 46.0 * Math.max(0.25, fwdZ) * dt;
+                } else if (!inp.accel && !inp.reverse) {
+                    t.forwardSpeed *= Math.pow(isDownhillMap ? 0.55 : 0.22, dt);
+                }
             }
-            t.forwardSpeed = Math.max(-6.5, Math.min(13.8, t.forwardSpeed));
+            t.forwardSpeed = Math.max(maxRev, Math.min(maxFwd, t.forwardSpeed));
 
-            if (inp.jump && (t.grounded || now - t.lastGroundedAt < 150) && now - t.lastJumpAt > 420) {
+            if (!cfg.noJump && inp.jump && (t.grounded || now - t.lastGroundedAt < 150) && now - t.lastJumpAt > 420) {
                 t.vy = 13.0; t.grounded = false; t.lastGroundedAt = 0; t.y += 0.1; t.lastJumpAt = now;
                 playSfx('jump'); spawnBurst(t.x, t.y - 0.5, t.z, 0xffd23f, 12, 7);
             }
@@ -3366,7 +4187,7 @@
                 }
             }
 
-            // [장애물 6-B] 골든 스피드 부스터 발판
+            // [장애물 6-B] 골든 스피드 부스터 발판 & 맵 3 큰 구멍 중앙 지름길 부스터 발판!
             if (t.grounded) {
                 for (const bp of (cfg.boostPads || [])) {
                     if (Math.hypot(t.x - bp.x, t.z - bp.z) < (bp.radius || 2.3)) {
@@ -3377,6 +4198,45 @@
                             t.forwardSpeed = Math.max(t.forwardSpeed, bp.boost);
                         }
                         break;
+                    }
+                }
+                for (const hp of (cfg.holePads || [])) {
+                    if (hp.boost && Math.abs(t.x - hp.x) <= hp.halfW && Math.abs(t.z - hp.z) <= hp.halfL) {
+                        if (t.forwardSpeed < hp.boost - 1.5) {
+                            t.forwardSpeed = hp.boost;
+                            playSfx('pad'); spawnBurst(hp.x, t.y, hp.z, 0xffd23f, 16, 9);
+                        } else {
+                            t.forwardSpeed = Math.max(t.forwardSpeed, hp.boost);
+                        }
+                        break;
+                    }
+                }
+            }
+
+            // 굴러 내려오는 거대 눈덩이 충돌 (맵 3 눈사태!)
+            if (now > t.hitCooldownUntil && (cfg.snowballs || []).length > 0) {
+                for (const lane of cfg.snowballs) {
+                    const spanZ = lane.zEnd - lane.zStart;
+                    for (let b = 0; b < (lane.count || 1); b++) {
+                        const prog = ((simT * lane.speed + lane.phase * 12 + (b * spanZ / (lane.count || 1))) % spanZ);
+                        const bz = lane.zStart + prog;
+                        if (Math.abs(t.z - bz) > lane.radius + 2.2) continue;
+                        const bx = lane.x + Math.sin(simT * (lane.swayFreq || 1.3) + lane.phase + b * 2.1) * (lane.swayAmp || 0);
+                        const seg = cfg.segments.find(s => bz >= s.zStart && bz <= s.zEnd);
+                        const gy = seg ? getSegmentSurfaceY(seg, bz).y : 0;
+                        const bounce = Math.abs(Math.sin(simT * 5.2 + lane.phase + b * 1.9)) * 0.85;
+                        const by = gy + lane.radius + bounce;
+                        if (Math.hypot(t.x - bx, t.z - bz) < lane.radius + 1.05 && Math.abs(t.y - by) < lane.radius + 1.35) {
+                            t.hitCooldownUntil = now + 750;
+                            const dx = t.x - bx, dz = t.z - bz;
+                            const dl = Math.hypot(dx, dz) || 1;
+                            t.knockbackX = (dx / dl) * 24.0;
+                            t.knockbackZ = (dz / dl) * 24.0;
+                            t.vy = 8.6; t.grounded = false; t.forwardSpeed *= 0.25;
+                            app.camShakeTime = 0.28; app.camShakeAmp = 0.45;
+                            playSfx('hit'); spawnBurst(t.x, t.y, t.z, 0xe8f6ff, 18, 9);
+                            break;
+                        }
                     }
                 }
             }
@@ -3397,14 +4257,15 @@
             // [장애물 1] 회전 캔디케인 스위퍼 바
             for (const sw of (cfg.sweepers || [])) {
                 if (Math.abs(t.z - sw.z) > sw.radius + 2.0) continue;
+                const swY = sw.y || 0;
                 const hubD = Math.hypot(t.x - sw.x, t.z - sw.z);
-                if (hubD < 1.95 && hubD > 0.01 && t.y < 3.0) {
+                if (hubD < 1.95 && hubD > 0.01 && Math.abs(t.y - swY) < 3.0) {
                     const push = 1.95 - hubD;
                     t.x += ((t.x - sw.x) / hubD) * push;
                     t.z += ((t.z - sw.z) / hubD) * push;
                     t.forwardSpeed *= 0.6;
                 }
-                if (t.y < 2.2 && now > t.hitCooldownUntil) {
+                if (t.y < swY + 2.2 && t.y > swY - 0.6 && now > t.hitCooldownUntil) {
                     const ang = simT * sw.speed * sw.dir + sw.phase;
                     const ux = Math.cos(ang), uz = Math.sin(ang);
                     const rx = t.x - sw.x, rz = t.z - sw.z;
@@ -3453,7 +4314,8 @@
             if (now > t.hitCooldownUntil) {
                 // [장애물 2] 달려가는 사슴
                 for (const lane of (cfg.deerLanes || [])) {
-                    if (Math.abs(t.z - lane.z) > 2.2 || t.y > 2.6) continue;
+                    const ly = lane.y || 0;
+                    if (Math.abs(t.z - lane.z) > 2.2 || t.y > ly + 2.6 || t.y < ly - 0.8) continue;
                     const lxc = lane.xCenter || 0;
                     for (let d = 0; d < lane.count; d++) {
                         const prog = ((simT * lane.speed + lane.phase * 4.0 + (d * lane.span / lane.count)) % lane.span);
@@ -3503,10 +4365,42 @@
                 if (t.z > fb.zMax) { t.z = fb.zMax; t.forwardSpeed = Math.min(0, t.forwardSpeed); t.knockbackZ = Math.min(0, t.knockbackZ); }
             }
 
+            // 크리스마스 숲 미로 풀숲 벽 충돌 판정 (높이 무관 완전 차단 -> 순수 주행으로만 통과!)
+            if ((cfg.mazeWalls || []).length > 0) {
+                const carR = 1.25;
+                for (let pass = 0; pass < 2; pass++) {
+                    for (const w of cfg.mazeWalls) {
+                        const closestX = Math.max(w.x - w.halfW, Math.min(t.x, w.x + w.halfW));
+                        const closestZ = Math.max(w.z - w.halfL, Math.min(t.z, w.z + w.halfL));
+                        const dx = t.x - closestX, dz = t.z - closestZ;
+                        const distSq = dx * dx + dz * dz;
+                        if (distSq < carR * carR) {
+                            if (distSq > 0.0001) {
+                                const dist = Math.sqrt(distSq);
+                                const push = carR - dist;
+                                t.x += (dx / dist) * push;
+                                t.z += (dz / dist) * push;
+                            } else {
+                                const penX = (w.halfW + carR) - Math.abs(t.x - w.x);
+                                const penZ = (w.halfL + carR) - Math.abs(t.z - w.z);
+                                if (penX < penZ) t.x += (t.x >= w.x ? 1 : -1) * penX;
+                                else t.z += (t.z >= w.z ? 1 : -1) * penZ;
+                            }
+                            t.forwardSpeed *= 0.72;
+                            t.knockbackX *= 0.4;
+                            t.knockbackZ *= 0.4;
+                        }
+                    }
+                }
+            }
+
+            const wasGrounded = t.grounded;
             t.vy -= 25.0 * dt;
             t.y += t.vy * dt;
-            const gY = isOnMapGround(t.x, t.z);
-            if (gY !== null && t.vy <= 0.5 && t.y <= gY + 0.95 && t.y >= gY - 0.5) {
+            const gInfo = getMapGroundInfo(cfg, t.x, t.z);
+            const gY = gInfo ? gInfo.y : null;
+            const slopeSnap = (wasGrounded && gInfo && gInfo.slope < -0.02) ? 0.95 : 0.28;
+            if (gY !== null && t.vy <= 0.6 && t.y <= gY + 0.7 + slopeSnap && t.y >= gY - 0.85) {
                 t.y = gY + 0.7; t.vy = 0; t.grounded = true; t.lastGroundedAt = now;
             } else {
                 t.grounded = false;
@@ -3518,7 +4412,9 @@
                     playSfx('checkpoint');
                 }
             }
-            if (t.y < -5.2) {
+            const curCp = cfg.checkpoints[t.checkpointIdx] || cfg.checkpoints[0];
+            const fallFloor = (typeof curCp.fallY === 'number') ? curCp.fallY : -5.2;
+            if (t.y < fallFloor) {
                 playSfx('fall');
                 teleportSoloZone(t.checkpointIdx);
             }
@@ -3704,6 +4600,30 @@
             return app.lobby.teams.find(t => t.id === me.teamId) || null;
         }
 
+        function syncLobbyQrUI() {
+            const qrBox = document.getElementById('lobby-qr-box');
+            const qrImg = document.getElementById('lobby-qr-img');
+            const modalImg = document.getElementById('qr-modal-img');
+            const modalCode = document.getElementById('qr-modal-code');
+            const modalUrl = document.getElementById('qr-modal-url');
+            if (!qrBox) return;
+            if (!app.isSpectator || !app.roomCode) {
+                qrBox.classList.add('hidden');
+                return;
+            }
+            const u = new URL(window.location.href);
+            u.search = '';
+            u.hash = '';
+            u.searchParams.set('room', app.roomCode);
+            const joinUrl = u.toString();
+            const qrSrc = `/api/qr?text=${encodeURIComponent(joinUrl)}`;
+            if (qrImg) qrImg.src = qrSrc;
+            if (modalImg) modalImg.src = qrSrc;
+            if (modalCode) modalCode.textContent = app.roomCode;
+            if (modalUrl) modalUrl.textContent = joinUrl;
+            qrBox.classList.remove('hidden');
+        }
+
         function handleServerMessage(msg) {
             if (msg.type === 'pong') return;
             if (msg.type === 'error') { showToast(msg.msg || '입장할 수 없습니다', 'tone-danger'); leaveToEntryView(); return; }
@@ -3727,6 +4647,7 @@
                 document.getElementById('spec-toolbar').classList.toggle('hidden', !app.isSpectator);
                 document.getElementById('btn-close-room').classList.toggle('hidden', !app.isSpectator);
                 document.getElementById('btn-leave-room').classList.toggle('hidden', app.isSpectator);
+                syncLobbyQrUI();
                 showToast(app.isSpectator ? `방 ${app.roomCode} 생성` : `방 ${app.roomCode} 입장`, 'tone-ok');
                 return;
             }
@@ -3736,6 +4657,7 @@
                 app.isSpectator = !!msg.isSpectator;
                 app.reconnectToken = msg.reconnectToken || app.reconnectToken;
                 app.reconnectAttempts = 0;
+                syncLobbyQrUI();
                 if (msg.lobby) {
                     app.lobby = msg.lobby;
                     if (msg.lobby.mapId) app.selectedMapId = msg.lobby.mapId;
@@ -3800,6 +4722,7 @@
                 CTRL_KEYS.forEach(k => { app.localInput[k] = false; });
 
                 document.getElementById('menu-overlay').classList.add('hidden');
+                const qrM = document.getElementById('qr-modal'); if (qrM) qrM.classList.add('hidden');
                 document.getElementById('btn-sound-float').classList.add('hidden');
                 document.getElementById('result-overlay').classList.add('hidden');
                 document.getElementById('hud-top').classList.remove('hidden');
@@ -3907,6 +4830,8 @@
         function leaveToEntryView() {
             stopFinishCelebration();
             disconnectWs(true);
+            const slEl = document.getElementById('speed-lines-fx'); if (slEl) slEl.style.opacity = '0';
+            const qrM = document.getElementById('qr-modal'); if (qrM) qrM.classList.add('hidden');
             document.getElementById('countdown-overlay').classList.add('hidden');
             document.getElementById('result-overlay').classList.add('hidden');
             document.getElementById('hud-top').classList.add('hidden');
@@ -4019,7 +4944,7 @@
             const buildMoveSelect = (player) => {
                 if (!app.isSpectator) return '';
                 let opts = `<option value="saboteur" ${player.role === 'saboteur' ? 'selected' : ''}>방해꾼</option>`;
-                for (let tid = 1; tid <= Math.min(8, maxTeamOpt); tid++) {
+                for (let tid = 1; tid <= Math.min(12, maxTeamOpt); tid++) {
                     opts += `<option value="${tid}" ${player.teamId === tid ? 'selected' : ''}>${tid}팀</option>`;
                 }
                 return `<select class="move-select" data-move-pid="${player.id}">${opts}</select>`;
@@ -4379,6 +5304,9 @@
                 const btn = document.getElementById(`key-${ctrl}`);
                 const ownerEl = document.getElementById(`key-${ctrl}-owner`);
                 if (!btn) return;
+                if (ctrl === 'jump') {
+                    btn.classList.toggle('hidden', !!(app.map && app.map.noJump));
+                }
                 if (!isOnline) {
                     btn.classList.remove('is-mine', 'is-shared', 'is-locked');
                     if (ownerEl) ownerEl.textContent = ctrl === 'gift' ? 'P4' : '연습';
@@ -4498,6 +5426,28 @@
                 fp.mesh.rotation.y += dt * fp.spin;
             }
 
+            // 맵 3 굴러 내려오는 거대 눈덩이 & 스키 리프트 곤돌라 애니메이션!
+            const sbSimT = soloState.active ? app.simTime : ((app.phase === 'playing') ? app.simTime : elapsed);
+            for (let i = 0; i < snowballMeshList.length; i++) {
+                const { mesh, lane, idx } = snowballMeshList[i];
+                const spanZ = lane.zEnd - lane.zStart;
+                const prog = ((sbSimT * lane.speed + lane.phase * 12 + (idx * spanZ / (lane.count || 1))) % spanZ);
+                const bz = lane.zStart + prog;
+                const bx = lane.x + Math.sin(sbSimT * (lane.swayFreq || 1.3) + lane.phase + idx * 2.1) * (lane.swayAmp || 0);
+                const seg = app.map && app.map.segments.find(s => bz >= s.zStart && bz <= s.zEnd);
+                const gy = seg ? getSegmentSurfaceY(seg, bz).y : 0;
+                const bounce = Math.abs(Math.sin(sbSimT * 5.2 + lane.phase + idx * 1.9)) * 0.85;
+                mesh.position.set(bx, gy + lane.radius + bounce, bz);
+                mesh.rotation.x = (sbSimT * lane.speed) / Math.max(0.5, lane.radius);
+                mesh.rotation.z = Math.sin(sbSimT * 2.0 + idx) * 0.2;
+            }
+            for (let i = 0; i < skiLiftGondolas.length; i++) {
+                const g = skiLiftGondolas[i];
+                const u = ((g.offset + elapsed * 0.018 * g.dir) % 1 + 1) % 1;
+                g.mesh.position.set(g.x, g.y0 + (g.y1 - g.y0) * u, g.z0 + (g.z1 - g.z0) * u);
+                g.mesh.rotation.z = Math.sin(elapsed * 1.8 + i) * 0.06;
+            }
+
             if (soloState.active) {
                 stepSoloPhysics(dt);
                 updateStaticObstaclesVisual(app.simTime);
@@ -4562,7 +5512,7 @@
                 const arr = snowPoints.geometry.attributes.position.array;
                 for (let i = 1; i < arr.length; i += 3) {
                     arr[i] -= 3.2 * dt;
-                    if (arr[i] < -2) arr[i] = 46;
+                    if (arr[i] < -2) arr[i] = 112;
                 }
                 snowPoints.geometry.attributes.position.needsUpdate = true;
             }
@@ -4576,10 +5526,16 @@
             const lerpK = 1 - Math.exp(-7 * dt);
 
             if (app.phase === 'lobby' && !soloState.active) {
-                // 좌측 타이틀 카드와 겹치지 않도록 우측 65%에 크리스마스 트리·선물·회전 캔디케인 바가 시원하게 펼쳐지는 구도
+                const isMazeLobby = app.map && app.map.theme === 'maze';
+                const baseStartY = (app.map && app.map.checkpoints && app.map.checkpoints[0]) ? (app.map.checkpoints[0].y || 0) : 0;
                 const t = clock.elapsedTime * 0.14;
-                camera.position.set(14 + Math.sin(t) * 4.5, 11.5, -2 + Math.cos(t) * 6);
-                camera.lookAt(-3.5, 3.2, 46);
+                if (isMazeLobby) {
+                    camera.position.set(18 + Math.sin(t) * 6, 30, -8 + Math.cos(t) * 6);
+                    camera.lookAt(0, 2, 62);
+                } else {
+                    camera.position.set(14 + Math.sin(t) * 4.5, baseStartY + 11.5, -2 + Math.cos(t) * 6);
+                    camera.lookAt(-3.5, baseStartY + (app.map && app.map.theme === 'downhill' ? -3.0 : 3.2), 46);
+                }
                 return;
             }
 
@@ -4588,10 +5544,18 @@
             else if (typeof app.camMode === 'number') focusEntry = teamMeshes.get(app.camMode) || getLeaderTeamEntry();
             else focusEntry = getLeaderTeamEntry();
 
+            const isMaze = app.map && app.map.theme === 'maze';
             if (app.camMode === 'overview') {
+                if (isMaze) {
+                    camera.position.lerp(new THREE.Vector3(0, 74, 42), lerpK);
+                    app.camTarget.lerp(new THREE.Vector3(0, 0, 52), lerpK);
+                    camera.lookAt(app.camTarget);
+                    return;
+                }
                 const baseZ = focusEntry ? focusEntry.root.position.z : 120;
-                camera.position.lerp(new THREE.Vector3(0, 42, baseZ - 34), lerpK);
-                app.camTarget.lerp(new THREE.Vector3(0, 0, baseZ + 22), lerpK);
+                const baseY = focusEntry ? focusEntry.root.position.y : 0;
+                camera.position.lerp(new THREE.Vector3(0, baseY + 42, baseZ - 34), lerpK);
+                app.camTarget.lerp(new THREE.Vector3(0, baseY, baseZ + 22), lerpK);
                 camera.lookAt(app.camTarget);
                 return;
             }
@@ -4599,19 +5563,46 @@
             const pos = focusEntry ? focusEntry.root.position : new THREE.Vector3(0, 1, 6);
             const me = getMyPlayerObj();
             const isSaboteur = !soloState.active && !app.isSpectator && me && me.role === 'saboteur';
+            const isDownhill = app.map && app.map.theme === 'downhill';
+            const isMazeFirstPerson = isMaze && !app.isSpectator && !isSaboteur;
+
+            // 1인칭 미로 주행 시 내 팀 머리 위 이름표만 숨겨 앞 유리 시야를 깔끔하게 유지
+            teamMeshes.forEach((tm) => {
+                if (tm.label) tm.label.visible = !(isMazeFirstPerson && tm === focusEntry);
+            });
 
             let desiredCam, desiredLook;
-            if (isSaboteur) {
-                desiredCam = new THREE.Vector3(pos.x * 0.4, 24, pos.z - 16);
-                desiredLook = new THREE.Vector3(pos.x * 0.5, 0, pos.z + 18);
+            if (isMazeFirstPerson) {
+                // 미로 전용 1인칭 운전석 시점: 차량 전방(yaw)을 따라 회전하며 높은 풀숲 벽 사이를 실감나게 주행!
+                const yaw = focusEntry ? focusEntry.root.rotation.y : 0;
+                const fx = Math.sin(yaw);
+                const fz = Math.cos(yaw);
+                desiredCam = new THREE.Vector3(pos.x + fx * 1.15, pos.y + 1.9, pos.z + fz * 1.15);
+                desiredLook = new THREE.Vector3(pos.x + fx * 18.0, pos.y + 1.65, pos.z + fz * 18.0);
+                const fpLerpK = 1 - Math.exp(-16 * dt);
+                camera.position.lerp(desiredCam, fpLerpK);
+                app.camTarget.lerp(desiredLook, fpLerpK);
+                if (app.camShakeTime > 0) {
+                    app.camShakeTime = Math.max(0, app.camShakeTime - dt);
+                    camera.position.x += (Math.random() - 0.5) * app.camShakeAmp * 0.4;
+                    camera.position.y += (Math.random() - 0.5) * app.camShakeAmp * 0.4;
+                }
+                camera.lookAt(app.camTarget);
+                return;
+            } else if (isMaze && app.isSpectator) {
+                desiredCam = new THREE.Vector3(pos.x, pos.y + 24, pos.z - 16);
+                desiredLook = new THREE.Vector3(pos.x, pos.y + 0.6, pos.z + 3.5);
+            } else if (isSaboteur) {
+                desiredCam = new THREE.Vector3(pos.x * 0.4, pos.y + 24, pos.z - 16);
+                desiredLook = new THREE.Vector3(pos.x * 0.5, pos.y - (isDownhill ? 3 : 0), pos.z + 18);
             } else if (app.isSpectator) {
-                desiredCam = new THREE.Vector3(pos.x * 0.5, 18, pos.z - 20);
-                desiredLook = new THREE.Vector3(pos.x * 0.5, 1, pos.z + 12);
+                desiredCam = new THREE.Vector3(pos.x * 0.5, pos.y + 18, pos.z - 20);
+                desiredLook = new THREE.Vector3(pos.x * 0.5, pos.y + (isDownhill ? -2 : 1), pos.z + 12);
             } else {
                 const dist = IS_MOBILE ? 14.5 : 13.0;
                 const height = IS_MOBILE ? 8.2 : 7.0;
-                desiredCam = new THREE.Vector3(pos.x, pos.y + height, pos.z - dist);
-                desiredLook = new THREE.Vector3(pos.x, pos.y + 1.2, pos.z + 10);
+                desiredCam = new THREE.Vector3(pos.x, pos.y + height + (isDownhill ? 1.8 : 0), pos.z - dist);
+                desiredLook = new THREE.Vector3(pos.x, pos.y + (isDownhill ? -2.2 : 1.2), pos.z + 12);
             }
 
             if (app.camShakeTime > 0) {
@@ -4623,6 +5614,30 @@
             camera.position.lerp(desiredCam, lerpK);
             app.camTarget.lerp(desiredLook, lerpK);
             camera.lookAt(app.camTarget);
+
+            // 고속 내리막 다이내믹 화각(FOV) + 눈보라 스프레이 파티클 + 스피드 라인!
+            const baseFov = IS_MOBILE ? 62 : 56;
+            const curSpd = (focusEntry && typeof focusEntry.speed === 'number') ? Math.abs(focusEntry.speed) : 0;
+            const highSpeedRatio = (app.phase === 'playing' && !app.isSpectator && !isSaboteur)
+                ? Math.max(0, Math.min(1, (curSpd - 12.5) / 13.5))
+                : 0;
+            const targetFov = baseFov + highSpeedRatio * 11.5;
+            if (Math.abs(camera.fov - targetFov) > 0.08) {
+                camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
+                camera.updateProjectionMatrix();
+            }
+            const slEl = document.getElementById('speed-lines-fx');
+            if (slEl) {
+                const lineOpacity = isDownhill ? Math.max(0, Math.min(0.65, (curSpd - 15.5) / 12.0)) : Math.max(0, Math.min(0.45, (curSpd - 17.0) / 8.0));
+                slEl.style.opacity = highSpeedRatio > 0 ? lineOpacity.toFixed(2) : '0';
+            }
+            if (isDownhill && highSpeedRatio > 0.15 && focusEntry && Math.random() < (IS_MOBILE ? 0.35 : 0.65)) {
+                const p = focusEntry.root.position;
+                const yaw = focusEntry.root.rotation.y || 0;
+                const bx = p.x - Math.sin(yaw) * 1.9 + (Math.random() - 0.5) * 1.8;
+                const bz = p.z - Math.cos(yaw) * 1.9;
+                spawnBurst(bx, p.y - 0.35, bz, 0xf4faff, 2, 4.5);
+            }
         }
 
         // =========================================================================
@@ -4785,9 +5800,18 @@
 
             document.getElementById('btn-copy-link').addEventListener('click', async () => {
                 const u = new URL(window.location.href);
+                u.search = ''; u.hash = '';
                 u.searchParams.set('room', app.roomCode);
                 if (await copyTextSafe(u.toString())) showToast('초대 링크 복사 완료', 'tone-ok');
             });
+            const qrBox = document.getElementById('lobby-qr-box');
+            const qrModal = document.getElementById('qr-modal');
+            if (qrBox && qrModal) {
+                qrBox.addEventListener('click', () => { qrModal.classList.remove('hidden'); });
+                const closeQr = () => { qrModal.classList.add('hidden'); };
+                document.getElementById('btn-close-qr-modal').addEventListener('click', closeQr);
+                qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQr(); });
+            }
             document.getElementById('btn-copy-code').addEventListener('click', async () => {
                 if (await copyTextSafe(app.roomCode)) showToast(`코드 ${app.roomCode} 복사 완료`, 'tone-ok');
             });
