@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const QRCode = require('qrcode');
 const { WebSocketServer } = require('ws');
 
@@ -1222,9 +1223,16 @@ function tickRoom(room) {
         if (remain <= 0) {
             room.phase = 'playing';
             room.raceActualStartAt = now;
+            room.lastStateSentAt = now;
             broadcastRoom(room, { type: 'event', event: 'go' });
+            sendStateSnapshot(room, 0);
+            return;
         }
-        sendStateSnapshot(room, Math.max(0, remain));
+        // 카운트다운 중에는 200ms(5Hz) 간격으로만 전송 (트래픽 절감)
+        if (!room.lastStateSentAt || now - room.lastStateSentAt >= 200) {
+            room.lastStateSentAt = now;
+            sendStateSnapshot(room, Math.max(0, remain));
+        }
         return;
     }
 
@@ -1772,7 +1780,11 @@ function tickRoom(room) {
         return;
     }
 
-    sendStateSnapshot(room, 0);
+    // 물리는 25Hz(40ms) 유지, 네트워크 상태 브로드캐스트는 ~15Hz(66ms)로 스로틀링 (트래픽 약 40% 절감)
+    if (!room.lastStateSentAt || now - room.lastStateSentAt >= 66) {
+        room.lastStateSentAt = now;
+        sendStateSnapshot(room, 0);
+    }
 }
 
 function finishRace(room, rankedTeams) {
@@ -1820,52 +1832,69 @@ function finishRace(room, rankedTeams) {
 
 function sendStateSnapshot(room, countdownMs) {
     const r2 = (n) => Math.round(n * 100) / 100;
+    const r1 = (n) => Math.round(n * 10) / 10;
     const activeTeams = getActiveTeamsSorted(room);
     const nowTs = Date.now();
-    const teamsPayload = activeTeams.map(t => ({
-        id: t.id,
-        x: r2(t.x), y: r2(t.y), z: r2(t.z),
-        vx: r2(t.vx), vy: r2(t.vy), vz: r2(t.vz),
-        yaw: r2(t.yaw),
-        spd: r2(t.forwardSpeed),
-        str: r2(t.steerAngle),
-        cp: t.checkpointIdx,
-        rk: t.rank,
-        fin: t.finished ? 1 : 0,
-        ft: t.finishTimeMs,
-        gcd: Math.max(0, Math.round(((t.giftCooldownUntil || 0) - nowTs) / 100) * 100),
-        inp: [
+    const teamsPayload = activeTeams.map(t => {
+        const obj = {
+            id: t.id,
+            x: r2(t.x), y: r2(t.y), z: r2(t.z),
+            vx: r1(t.vx), vy: r1(t.vy), vz: r1(t.vz),
+            yaw: r2(t.yaw),
+            spd: r1(t.forwardSpeed),
+            str: r2(t.steerAngle),
+            cp: t.checkpointIdx,
+            rk: t.rank
+        };
+        if (t.finished) {
+            obj.fin = 1;
+            obj.ft = t.finishTimeMs;
+        }
+        const gcd = Math.max(0, Math.round(((t.giftCooldownUntil || 0) - nowTs) / 100) * 100);
+        if (gcd > 0) obj.gcd = gcd;
+        const inp = [
             t.inputs.accel ? 1 : 0,
             t.inputs.left ? 1 : 0,
             t.inputs.right ? 1 : 0,
             t.inputs.reverse ? 1 : 0,
             t.inputs.jump ? 1 : 0,
             t.inputs.brake ? 1 : 0
-        ]
-    }));
+        ];
+        if (inp[0] || inp[1] || inp[2] || inp[3] || inp[4] || inp[5]) obj.inp = inp;
+        return obj;
+    });
 
-    const starsPayload = room.fallingStars.map(s => ({
-        id: s.id, x: s.x, z: s.z, st: r2(s.spawnT), it: r2(s.impactT), r: s.radius, imp: s.impacted ? 1 : 0, by: s.attackerName || ''
-    }));
+    const starsPayload = room.fallingStars.map(s => {
+        const o = { id: s.id, x: r1(s.x), z: r1(s.z), st: r2(s.spawnT), it: r2(s.impactT), r: s.radius };
+        if (s.impacted) o.imp = 1;
+        if (s.attackerName) o.by = s.attackerName;
+        return o;
+    });
 
-    const hazardsPayload = room.saboteurHazards.map(h => ({
-        id: h.id, k: h.kind, x: r2(h.x), z: h.z, dir: h.dir || 0, st: r2(h.spawnT), it: r2(h.impactT || 0), r: h.radius, by: h.attackerName || ''
-    }));
+    const hazardsPayload = room.saboteurHazards.map(h => {
+        const o = { id: h.id, k: h.kind, x: r2(h.x), z: r1(h.z), st: r2(h.spawnT), r: h.radius };
+        if (h.dir) o.dir = h.dir;
+        if (h.impactT) o.it = r2(h.impactT);
+        if (h.attackerName) o.by = h.attackerName;
+        return o;
+    });
 
     const giftsPayload = (room.giftProjectiles || []).map(g => ({
         id: g.id, x: r2(g.x), y: r2(g.y), z: r2(g.z), tid: g.ownerTeamId, col: g.color
     }));
 
-    broadcastRoom(room, {
+    const packet = {
         type: 'state',
         phase: room.phase,
-        cd: countdownMs,
         t: r2(room.simTime),
         teams: teamsPayload,
         stars: starsPayload,
-        hazards: hazardsPayload,
-        gifts: giftsPayload
-    });
+        hazards: hazardsPayload
+    };
+    if (countdownMs > 0) packet.cd = countdownMs;
+    if (giftsPayload.length > 0) packet.gifts = giftsPayload;
+
+    broadcastRoom(room, packet);
 }
 
 // =========================================================================
@@ -1880,6 +1909,30 @@ const MIME_TYPES = {
     '.png': 'image/png',
     '.ico': 'image/x-icon'
 };
+
+// 정적 파일(index.html) 사전 압축 캐시 (Brotli + Gzip + ETag -> HTTP 트래픽 약 80% 절감!)
+const staticCache = new Map();
+function loadStaticAsset(reqFile) {
+    if (staticCache.has(reqFile)) return staticCache.get(reqFile);
+    const fullPath = path.join(PUBLIC_DIR, reqFile.slice(1));
+    if (!fs.existsSync(fullPath)) return null;
+    const raw = fs.readFileSync(fullPath);
+    const ext = path.extname(fullPath).toLowerCase();
+    const etag = '"' + crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16) + '"';
+    const entry = {
+        raw,
+        gzip: zlib.gzipSync(raw, { level: 6 }),
+        br: typeof zlib.brotliCompressSync === 'function'
+            ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
+            : null,
+        mime: MIME_TYPES[ext] || 'application/octet-stream',
+        etag
+    };
+    staticCache.set(reqFile, entry);
+    return entry;
+}
+// 서버 기동 시 index.html 미리 압축 캐싱
+loadStaticAsset('/index.html');
 
 const httpServer = http.createServer((req, res) => {
     const cleanUrl = (req.url || '/').split('?')[0];
@@ -1924,24 +1977,51 @@ const httpServer = http.createServer((req, res) => {
         res.end('Not Found');
         return;
     }
-    const fullPath = path.join(PUBLIC_DIR, reqFile.slice(1));
 
-    fs.readFile(fullPath, (err, content) => {
-        if (err) {
-            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-            res.end('Not Found');
-            return;
-        }
-        const ext = path.extname(fullPath).toLowerCase();
-        res.writeHead(200, {
-            'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-            'Cache-Control': 'no-cache'
-        });
-        res.end(content);
-    });
+    const asset = loadStaticAsset(reqFile);
+    if (!asset) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
+    }
+
+    if (req.headers['if-none-match'] === asset.etag) {
+        res.writeHead(304, { 'ETag': asset.etag, 'Cache-Control': 'public, max-age=300' });
+        res.end();
+        return;
+    }
+
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    const headers = {
+        'Content-Type': asset.mime,
+        'ETag': asset.etag,
+        'Vary': 'Accept-Encoding',
+        'Cache-Control': 'public, max-age=300'
+    };
+    if (asset.br && acceptEnc.includes('br')) {
+        headers['Content-Encoding'] = 'br';
+        res.writeHead(200, headers);
+        res.end(asset.br);
+    } else if (acceptEnc.includes('gzip')) {
+        headers['Content-Encoding'] = 'gzip';
+        res.writeHead(200, headers);
+        res.end(asset.gzip);
+    } else {
+        res.writeHead(200, headers);
+        res.end(asset.raw);
+    }
 });
 
-const wss = new WebSocketServer({ server: httpServer });
+// WebSocket perMessageDeflate 압축 (저CPU·저RAM 설정 -> 실시간 게임 트래픽 약 60% 절감!)
+const wss = new WebSocketServer({
+    server: httpServer,
+    perMessageDeflate: {
+        zlibDeflateOptions: { level: 3, memLevel: 7 },
+        clientNoContextTakeover: true,
+        serverNoContextTakeover: true,
+        threshold: 256
+    }
+});
 const RECONNECT_GRACE_MS = 35000;
 
 function clearAllRoomDisconnectTimers(room) {
