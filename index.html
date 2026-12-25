@@ -110,6 +110,29 @@
         .toast-item.tone-ice { border-color: var(--frost); color: var(--frost-deep); }
         .toast-item.tone-purple { border-color: var(--berry); color: var(--berry-deep); }
 
+        /* ===== 재연결 상태 배너 (무한 루프 없이 수동 재시도 · 첫 화면 제공) ===== */
+        #reconnect-banner {
+            position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+            z-index: 95; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+            justify-content: center; max-width: calc(100vw - 24px);
+            background: var(--surface); color: var(--ink);
+            border: 1.5px solid var(--red); border-radius: 4px;
+            padding: 8px 12px; font-size: 13px; font-weight: 700;
+            box-shadow: var(--shadow-card);
+        }
+        #reconnect-banner.hidden { display: none; }
+        .rb-dot {
+            width: 8px; height: 8px; border-radius: 2px; background: var(--red);
+            animation: rbPulse 1s ease-in-out infinite;
+        }
+        @keyframes rbPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+        .rb-btn {
+            border: 1.5px solid #cfc4b0; background: var(--surface-pure); color: var(--ink);
+            border-radius: 3px; padding: 4px 9px; font-size: 12px; font-weight: 700;
+            font-family: inherit; cursor: pointer;
+        }
+        .rb-btn.primary { background: var(--pine); border-color: var(--pine-deep); color: #ffffff; }
+
         /* ===== 완주 모션 그래픽 축하 오버레이 ===== */
         #confetti-canvas {
             position: fixed; inset: 0; width: 100%; height: 100%; z-index: 54; pointer-events: none;
@@ -586,6 +609,23 @@
             padding: 6px; display: flex; flex-direction: column; gap: 4px;
         }
         .car-seat-box.is-me { background: #f8e8c3; border-color: var(--brass); }
+        .car-seat-box.is-offline { opacity: 0.62; border-style: dashed; border-color: var(--red); }
+        .member-row.is-offline { opacity: 0.65; border: 1px dashed var(--red); }
+        .offline-tag {
+            display: inline-block; margin-left: 4px; padding: 1px 4px; border-radius: 2px;
+            background: #fde2e4; color: var(--red-deep); font-size: 9.5px; font-weight: 800;
+            vertical-align: middle;
+        }
+        .spec-seat-ctrl { display: flex; align-items: center; gap: 4px; width: 100%; }
+        .spec-seat-ctrl .move-select { flex: 1; min-width: 0; }
+        .btn-kick-mini {
+            flex-shrink: 0; width: 22px; height: 22px; padding: 0;
+            border: 1.5px solid #e0a7ad; border-radius: 3px;
+            background: #fff4f5; color: var(--red-deep);
+            font-size: 13px; font-weight: 800; line-height: 1; cursor: pointer;
+            display: inline-flex; align-items: center; justify-content: center;
+        }
+        .btn-kick-mini:hover { background: var(--red); border-color: var(--red-deep); color: #ffffff; }
         .car-seat-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
         .seat-avatar {
             width: 34px; height: 34px; flex-shrink: 0; border: 1.5px solid #cfc4b0; border-radius: 3px;
@@ -658,6 +698,12 @@
         <span id="sound-float-label">캐럴 켜짐</span>
     </button>
     <div id="toast-container"></div>
+    <div id="reconnect-banner" class="hidden" role="status" aria-live="polite">
+        <span class="rb-dot"></span>
+        <span id="reconnect-msg">다시 연결 중...</span>
+        <button id="btn-reconnect-now" type="button" class="rb-btn primary">다시 연결</button>
+        <button id="btn-reconnect-exit" type="button" class="rb-btn">첫 화면</button>
+    </div>
     <canvas id="confetti-canvas" class="hidden"></canvas>
     <div id="finish-motion-overlay" class="hidden"></div>
     <div id="countdown-overlay" class="hidden"><div id="countdown-text" class="font-num">3</div></div>
@@ -1011,7 +1057,9 @@
             teamGiftReadyAt: 0,
             selectedMapId: 'classic',
             localInput: { accel: false, left: false, right: false, reverse: false, jump: false, brake: false },
-            lastLockedToastAt: 0
+            lastLockedToastAt: 0,
+            pongTimer: null,
+            lastNickname: ''
         };
 
         function buildChristmasMazeLayout(cols = 5, rows = 7, seed = 55555) {
@@ -2529,8 +2577,8 @@
 
         function createTeamArtTexture(strokes, surface, teamColor) {
             const c = document.createElement('canvas');
-            c.width = surface === 'face' ? 512 : 1024;
-            c.height = 512;
+            c.width = IS_MOBILE ? (surface === 'face' ? 256 : 512) : (surface === 'face' ? 512 : 1024);
+            c.height = IS_MOBILE ? 256 : 512;
             renderArtCanvas(c, strokes, surface, teamColor, false);
             const tex = new THREE.CanvasTexture(c);
             if (renderer && renderer.capabilities) {
@@ -4439,6 +4487,50 @@
         // =========================================================================
         // 6. WebSocket 클라이언트 & 대기실 UI
         // =========================================================================
+        const SESSION_STORAGE_KEY = 'santa_race_session_v1';
+
+        function saveSessionState() {
+            try {
+                if (app.mode === 'online' && app.roomCode && app.reconnectToken) {
+                    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+                        roomCode: app.roomCode,
+                        reconnectToken: app.reconnectToken,
+                        isSpectator: !!app.isSpectator,
+                        nickname: app.lastNickname || ''
+                    }));
+                }
+            } catch (e) {}
+        }
+
+        function loadSessionState() {
+            try {
+                const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.roomCode && parsed.reconnectToken) return parsed;
+            } catch (e) {}
+            return null;
+        }
+
+        function clearSessionState() {
+            try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch (e) {}
+        }
+
+        function showReconnectBanner(msg, showRetryNow = false) {
+            const el = document.getElementById('reconnect-banner');
+            const txt = document.getElementById('reconnect-msg');
+            const retryBtn = document.getElementById('btn-reconnect-now');
+            if (!el) return;
+            if (txt) txt.textContent = msg || '다시 연결 중...';
+            if (retryBtn) retryBtn.classList.toggle('hidden', !showRetryNow);
+            el.classList.remove('hidden');
+        }
+
+        function hideReconnectBanner() {
+            const el = document.getElementById('reconnect-banner');
+            if (el) el.classList.add('hidden');
+        }
+
         function getWsUrl() {
             const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             return `${proto}//${window.location.host}`;
@@ -4447,6 +4539,17 @@
         function clearWsTimers() {
             if (app.heartbeatTimer) { clearInterval(app.heartbeatTimer); app.heartbeatTimer = null; }
             if (app.reconnectTimer) { clearTimeout(app.reconnectTimer); app.reconnectTimer = null; }
+            if (app.pongTimer) { clearTimeout(app.pongTimer); app.pongTimer = null; }
+        }
+
+        function armPongWatchdog(ws, timeoutMs = 8000) {
+            if (app.pongTimer) clearTimeout(app.pongTimer);
+            app.pongTimer = setTimeout(() => {
+                app.pongTimer = null;
+                if (app.ws === ws) {
+                    try { ws.close(); } catch (e) {}
+                }
+            }, timeoutMs);
         }
 
         function startWsHeartbeat(ws) {
@@ -4454,13 +4557,16 @@
             app.heartbeatTimer = setInterval(() => {
                 if (app.ws === ws && ws.readyState === 1) {
                     wsSend({ type: 'ping', t: Date.now() });
+                    armPongWatchdog(ws, 8000);
                 }
-            }, 20000);
+            }, 10000);
         }
 
         function disconnectWs(sendLeave = false) {
             app.intentionalLeave = true;
             clearWsTimers();
+            hideReconnectBanner();
+            if (sendLeave) clearSessionState();
             if (app.ws) {
                 if (sendLeave && app.ws.readyState === 1 && app.roomCode) {
                     try { app.ws.send(JSON.stringify({ type: 'leaveRoom' })); } catch (e) {}
@@ -4491,6 +4597,7 @@
                 app.ws = null;
             }
             if (app.heartbeatTimer) { clearInterval(app.heartbeatTimer); app.heartbeatTimer = null; }
+            if (app.pongTimer) { clearTimeout(app.pongTimer); app.pongTimer = null; }
 
             const ws = new WebSocket(getWsUrl());
             app.ws = ws;
@@ -4509,6 +4616,7 @@
             ws.onclose = () => {
                 if (app.ws !== ws) return;
                 if (app.heartbeatTimer) { clearInterval(app.heartbeatTimer); app.heartbeatTimer = null; }
+                if (app.pongTimer) { clearTimeout(app.pongTimer); app.pongTimer = null; }
                 app.ws = null;
 
                 if (!app.intentionalLeave && app.mode === 'online' && app.roomCode && app.reconnectToken) {
@@ -4516,12 +4624,14 @@
                     return;
                 }
                 if (!app.intentionalLeave) {
+                    hideReconnectBanner();
                     showToast('방 연결이 종료되었습니다', 'tone-danger');
                     leaveToEntryView();
                 }
             };
             ws.onmessage = (evt) => {
                 if (app.ws !== ws) return;
+                if (app.pongTimer) { clearTimeout(app.pongTimer); app.pongTimer = null; }
                 let msg;
                 try { msg = JSON.parse(evt.data); } catch (e) { return; }
                 handleServerMessage(msg);
@@ -4532,15 +4642,12 @@
             if (app.intentionalLeave || app.mode !== 'online' || !app.roomCode || !app.reconnectToken) return;
             if (app.reconnectTimer) return;
             app.reconnectAttempts = (app.reconnectAttempts || 0) + 1;
-            if (app.reconnectAttempts === 1) {
-                showToast('연결이 잠시 끊어졌습니다. 자동 재연결 중...', 'tone-danger');
-            }
             if (app.reconnectAttempts > 10) {
-                showToast('재연결 시간이 초과되어 방에서 나왔습니다', 'tone-danger');
-                leaveToEntryView();
+                showReconnectBanner('연결이 끊어졌습니다', true);
                 return;
             }
-            const delayMs = Math.min(3000, 800 + (app.reconnectAttempts - 1) * 550);
+            showReconnectBanner(`다시 연결 중... (${app.reconnectAttempts}/10)`, true);
+            const delayMs = Math.min(3500, 700 + (app.reconnectAttempts - 1) * 450);
             app.reconnectTimer = setTimeout(() => {
                 app.reconnectTimer = null;
                 if (app.intentionalLeave || app.mode !== 'online' || !app.roomCode || !app.reconnectToken) return;
@@ -4553,10 +4660,11 @@
             }, delayMs);
         }
 
-        function attemptInstantReconnectIfNeeded() {
+        function attemptInstantReconnectIfNeeded(resetAttempts = false) {
             if (app.intentionalLeave || app.mode !== 'online' || !app.roomCode || !app.reconnectToken) return;
             if (app.ws && app.ws.readyState === 1) {
                 wsSend({ type: 'ping', t: Date.now() });
+                armPongWatchdog(app.ws, 5000);
                 return;
             }
             if (app.ws && app.ws.readyState === 0) return;
@@ -4564,6 +4672,8 @@
                 clearTimeout(app.reconnectTimer);
                 app.reconnectTimer = null;
             }
+            if (resetAttempts) app.reconnectAttempts = 0;
+            showReconnectBanner('다시 연결 중...', true);
             openRoomSocket({
                 type: 'resumeSession',
                 roomCode: app.roomCode,
@@ -4572,10 +4682,38 @@
             }, true);
         }
 
+        function tryAutoResumeSavedSession() {
+            if (window.location.protocol === 'file:') return;
+            const saved = loadSessionState();
+            if (!saved) return;
+            try {
+                const p = new URLSearchParams(window.location.search);
+                const urlRoom = (p.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+                if (urlRoom && urlRoom !== saved.roomCode) {
+                    clearSessionState();
+                    return;
+                }
+            } catch (e) {}
+            app.intentionalLeave = false;
+            app.mode = 'online';
+            app.roomCode = saved.roomCode;
+            app.reconnectToken = saved.reconnectToken;
+            app.isSpectator = !!saved.isSpectator;
+            app.lastNickname = saved.nickname || '';
+            app.reconnectAttempts = 0;
+            showReconnectBanner('이전 방에 다시 연결 중...', false);
+            openRoomSocket({
+                type: 'resumeSession',
+                roomCode: saved.roomCode,
+                reconnectToken: saved.reconnectToken,
+                isSpectator: !!saved.isSpectator
+            }, true);
+        }
+
         document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') attemptInstantReconnectIfNeeded();
+            if (document.visibilityState === 'visible') attemptInstantReconnectIfNeeded(false);
         });
-        window.addEventListener('online', () => { attemptInstantReconnectIfNeeded(); });
+        window.addEventListener('online', () => { attemptInstantReconnectIfNeeded(true); });
 
         function connectAndSend(initialPayload) {
             if (window.location.protocol === 'file:') {
@@ -4583,6 +4721,8 @@
                 return;
             }
             disconnectWs(false);
+            clearSessionState();
+            if (initialPayload && initialPayload.nickname) app.lastNickname = initialPayload.nickname;
             app.intentionalLeave = false;
             app.reconnectAttempts = 0;
             app.mode = 'online';
@@ -4626,17 +4766,20 @@
 
         function handleServerMessage(msg) {
             if (msg.type === 'pong') return;
-            if (msg.type === 'error') { showToast(msg.msg || '입장할 수 없습니다', 'tone-danger'); leaveToEntryView(); return; }
-            if (msg.type === 'sessionExpired') { showToast(msg.msg || '세션이 만료되었습니다', 'tone-danger'); leaveToEntryView(); return; }
+            if (msg.type === 'error') { clearSessionState(); hideReconnectBanner(); showToast(msg.msg || '입장할 수 없습니다', 'tone-danger'); leaveToEntryView(); return; }
+            if (msg.type === 'sessionExpired') { clearSessionState(); hideReconnectBanner(); showToast(msg.msg || '세션이 만료되었습니다', 'tone-danger'); leaveToEntryView(); return; }
+            if (msg.type === 'kicked') { clearSessionState(); hideReconnectBanner(); showToast(msg.msg || '관전자가 방에서 내보냈습니다', 'tone-danger'); leaveToEntryView(); return; }
             if (msg.type === 'toast') { showToast(msg.msg, msg.tone ? `tone-${msg.tone}` : ''); return; }
-            if (msg.type === 'roomClosed') { showToast(msg.msg || '방이 닫혔습니다', 'tone-danger'); leaveToEntryView(); return; }
+            if (msg.type === 'roomClosed') { clearSessionState(); hideReconnectBanner(); showToast(msg.msg || '방이 닫혔습니다', 'tone-danger'); leaveToEntryView(); return; }
 
             if (msg.type === 'joined') {
+                hideReconnectBanner();
                 app.clientId = msg.clientId;
                 app.roomCode = msg.roomCode;
                 app.isSpectator = !!msg.isSpectator;
                 app.reconnectToken = msg.reconnectToken || '';
                 app.reconnectAttempts = 0;
+                saveSessionState();
                 if (msg.map) buildFallGuysMap(msg.map);
 
                 document.getElementById('menu-overlay').classList.add('lobby-open');
@@ -4648,15 +4791,21 @@
                 document.getElementById('btn-close-room').classList.toggle('hidden', !app.isSpectator);
                 document.getElementById('btn-leave-room').classList.toggle('hidden', app.isSpectator);
                 syncLobbyQrUI();
-                showToast(app.isSpectator ? `방 ${app.roomCode} 생성` : `방 ${app.roomCode} 입장`, 'tone-ok');
+                showToast(msg.recovered ? '원래 자리로 복귀했습니다!' : (app.isSpectator ? `방 ${app.roomCode} 생성` : `방 ${app.roomCode} 입장`), 'tone-ok');
                 return;
             }
             if (msg.type === 'resumed') {
+                hideReconnectBanner();
                 app.clientId = msg.clientId;
                 app.roomCode = msg.roomCode;
                 app.isSpectator = !!msg.isSpectator;
                 app.reconnectToken = msg.reconnectToken || app.reconnectToken;
                 app.reconnectAttempts = 0;
+                saveSessionState();
+                document.getElementById('display-room-code').textContent = app.roomCode;
+                document.getElementById('spec-toolbar').classList.toggle('hidden', !app.isSpectator);
+                document.getElementById('btn-close-room').classList.toggle('hidden', !app.isSpectator);
+                document.getElementById('btn-leave-room').classList.toggle('hidden', app.isSpectator);
                 syncLobbyQrUI();
                 if (msg.lobby) {
                     app.lobby = msg.lobby;
@@ -4686,9 +4835,36 @@
                     if (msg.countdownMs > 0) app.raceStartLocalAt = performance.now() + msg.countdownMs;
                     document.getElementById('menu-overlay').classList.add('hidden');
                     document.getElementById('btn-sound-float').classList.add('hidden');
+                    document.getElementById('result-overlay').classList.add('hidden');
                     document.getElementById('hud-top').classList.remove('hidden');
                     document.getElementById('hud-bottom').classList.remove('hidden');
                     document.getElementById('live-rankings').classList.remove('hidden');
+                    document.getElementById('solo-zone-dock').classList.add('hidden');
+
+                    const me = getMyPlayerObj();
+                    const isRacer = !app.isSpectator && me && me.role === 'racer';
+                    const isSaboteur = !app.isSpectator && (!me || me.role === 'saboteur');
+                    document.getElementById('racer-dock').classList.toggle('hidden', !isRacer);
+                    document.getElementById('saboteur-dock').classList.toggle('hidden', !isSaboteur);
+                    document.getElementById('spectator-dock').classList.toggle('hidden', !app.isSpectator);
+                    document.getElementById('btn-spec-end').classList.toggle('hidden', !app.isSpectator);
+                    document.getElementById('btn-spec-close-room').classList.toggle('hidden', !app.isSpectator);
+
+                    const roleBadge = document.getElementById('hud-role-badge');
+                    roleBadge.className = 'game-pill role-pill';
+                    if (app.isSpectator) {
+                        app.camMode = 'leader';
+                        roleBadge.textContent = '관전자';
+                    } else if (isSaboteur) {
+                        app.camMode = 'leader';
+                        app.saboteurTargetTeamId = 'leader';
+                        roleBadge.textContent = '방해꾼';
+                        roleBadge.classList.add('saboteur');
+                    } else if (me) {
+                        app.camMode = me.teamId;
+                        const sInfo = SEAT_INFO[me.seat] || { short: me.seat };
+                        roleBadge.textContent = `${me.teamId}팀 · ${me.seat} ${sInfo.short}`;
+                    }
                     syncRacerButtonsUI();
                     renderCameraSelectors();
                 }
@@ -4947,7 +5123,7 @@
                 for (let tid = 1; tid <= Math.min(12, maxTeamOpt); tid++) {
                     opts += `<option value="${tid}" ${player.teamId === tid ? 'selected' : ''}>${tid}팀</option>`;
                 }
-                return `<select class="move-select" data-move-pid="${player.id}">${opts}</select>`;
+                return `<div class="spec-seat-ctrl"><select class="move-select" data-move-pid="${player.id}">${opts}</select><button type="button" class="btn-kick-mini" data-kick-pid="${player.id}" title="내보내기">×</button></div>`;
             };
 
             const grid = document.getElementById('teams-grid');
@@ -4960,17 +5136,18 @@
                 ['P1','P2','P3','P4'].forEach(r => {
                     const m = t.members[r];
                     const isMe = m && m.id === app.clientId;
+                    const isOffline = !!(m && m.online === false);
                     const pObj = m ? players.find(x => x.id === m.id) : null;
                     const cm = CHAR_SEAT_META[r];
                     const avatarHtml = r === 'P1'
                         ? `<canvas data-preview-face="${t.id}" width="176" height="176"></canvas>`
                         : cm.svg;
                     seatBoxes += `
-                        <div class="car-seat-box ${isMe ? 'is-me' : ''}">
+                        <div class="car-seat-box ${isMe ? 'is-me' : ''} ${isOffline ? 'is-offline' : ''}">
                             <div class="car-seat-top">
                                 <div class="seat-avatar">${avatarHtml}</div>
                                 <div class="seat-meta">
-                                    <span class="seat-nick">${m ? escapeHtml(m.nickname) : '<span style="opacity:.4">빈 자리</span>'}</span>
+                                    <span class="seat-nick">${m ? `${escapeHtml(m.nickname)}${isOffline ? '<span class="offline-tag">끊김</span>' : ''}` : '<span style="opacity:.4">빈 자리</span>'}</span>
                                     <span class="seat-sub" style="color:${SEAT_INFO[r].color}">${r} ${cm.charName} · ${SEAT_INFO[r].short}</span>
                                 </div>
                             </div>
@@ -5009,10 +5186,11 @@
             } else {
                 saboteurs.forEach(p => {
                     const isMe = p.id === app.clientId;
+                    const isOffline = p.online === false;
                     sabRows += `
-                        <div class="member-row ${isMe ? 'is-me' : ''}">
-                            <span style="font-weight:800;">${escapeHtml(p.nickname)}</span>
-                            <div style="width:92px;">${buildMoveSelect(p)}</div>
+                        <div class="member-row ${isMe ? 'is-me' : ''} ${isOffline ? 'is-offline' : ''}">
+                            <span style="font-weight:800;">${escapeHtml(p.nickname)}${isOffline ? '<span class="offline-tag">끊김</span>' : ''}</span>
+                            <div style="width:118px;">${buildMoveSelect(p)}</div>
                         </div>
                     `;
                 });
@@ -5035,6 +5213,12 @@
                         const pid = Number(e.target.getAttribute('data-move-pid'));
                         const val = e.target.value;
                         wsSend({ type: 'movePlayer', playerId: pid, teamId: val === 'saboteur' ? 'saboteur' : Number(val) });
+                    });
+                });
+                grid.querySelectorAll('[data-kick-pid]').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const pid = Number(e.currentTarget.getAttribute('data-kick-pid'));
+                        wsSend({ type: 'kickPlayer', playerId: pid });
                     });
                 });
             }
@@ -5277,11 +5461,12 @@
             const team = getMyTeamObj();
             if (!me || me.role !== 'racer' || !team) return false;
             const seat = me.seat;
-            if (ctrl === 'accel') return seat === 'P1' || !team.members.P1;
-            if (ctrl === 'left') return seat === 'P2' || !team.members.P2;
-            if (ctrl === 'right') return seat === 'P3' || !team.members.P3;
-            if (ctrl === 'reverse' || ctrl === 'brake' || ctrl === 'gift') return seat === 'P4' || !team.members.P4;
-            if (ctrl === 'jump') return seat === 'P2' || seat === 'P3' || (!team.members.P2 && !team.members.P3);
+            const seatOnline = (r) => !!(team.members[r] && team.members[r].online !== false);
+            if (ctrl === 'accel') return seat === 'P1' || !seatOnline('P1');
+            if (ctrl === 'left') return seat === 'P2' || !seatOnline('P2');
+            if (ctrl === 'right') return seat === 'P3' || !seatOnline('P3');
+            if (ctrl === 'reverse' || ctrl === 'brake' || ctrl === 'gift') return seat === 'P4' || !seatOnline('P4');
+            if (ctrl === 'jump') return seat === 'P2' || seat === 'P3' || (!seatOnline('P2') && !seatOnline('P3'));
             return false;
         }
 
@@ -5816,6 +6001,14 @@
                 if (await copyTextSafe(app.roomCode)) showToast(`코드 ${app.roomCode} 복사 완료`, 'tone-ok');
             });
             document.getElementById('btn-leave-room').addEventListener('click', () => { leaveToEntryView(); });
+            const btnReconnectNow = document.getElementById('btn-reconnect-now');
+            if (btnReconnectNow) {
+                btnReconnectNow.addEventListener('click', () => { attemptInstantReconnectIfNeeded(true); });
+            }
+            const btnReconnectExit = document.getElementById('btn-reconnect-exit');
+            if (btnReconnectExit) {
+                btnReconnectExit.addEventListener('click', () => { leaveToEntryView(); });
+            }
             const doCloseRoom = () => {
                 if (app.mode === 'online' && app.isSpectator) {
                     wsSend({ type: 'closeRoom' });
@@ -5994,6 +6187,7 @@
             initThreeScene();
             setupEvents();
             checkInviteParam();
+            tryAutoResumeSavedSession();
             animate();
         };
     </script>

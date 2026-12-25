@@ -823,7 +823,7 @@ function getLobbySnapshot(room) {
         SEAT_ROLES.forEach(r => {
             const cid = t.members[r];
             const p = cid ? room.players.get(cid) : null;
-            members[r] = p ? { id: p.id, nickname: p.nickname } : null;
+            members[r] = p ? { id: p.id, nickname: p.nickname, online: !!(p.ws && p.ws.readyState === 1) } : null;
         });
         teamsArr.push({
             id: t.id,
@@ -843,6 +843,7 @@ function getLobbySnapshot(room) {
             role: p.role,
             teamId: p.teamId,
             seat: p.seat,
+            online: !!(p.ws && p.ws.readyState === 1),
             sabotageHits: p.sabotageHits || 0
         });
     });
@@ -863,19 +864,26 @@ function broadcastLobby(room) {
 }
 
 // =========================================================================
-// 3. 역할별 권한 검사 & 팀 입력 합산 (빈 좌석 공용 대행 지원)
+// 3. 역할별 권한 검사 & 팀 입력 합산 (빈 좌석 · 연결 끊긴 좌석 공용 대행 지원)
 // =========================================================================
-function canPlayerControlTeam(team, seat, ctrl) {
+function isSeatOnline(room, team, role) {
+    const cid = team.members[role];
+    if (!cid) return false;
+    const p = room && room.players ? room.players.get(cid) : null;
+    return !!(p && p.ws && p.ws.readyState === 1);
+}
+
+function canPlayerControlTeam(room, team, seat, ctrl) {
     if (!seat) return false;
-    if (ctrl === 'accel') return seat === 'P1' || !team.members.P1;
-    if (ctrl === 'left') return seat === 'P2' || !team.members.P2;
-    if (ctrl === 'right') return seat === 'P3' || !team.members.P3;
-    if (ctrl === 'reverse') return seat === 'P4' || !team.members.P4;
-    if (ctrl === 'brake') return seat === 'P4' || !team.members.P4;
-    if (ctrl === 'gift') return seat === 'P4' || !team.members.P4;
+    if (ctrl === 'accel') return seat === 'P1' || !isSeatOnline(room, team, 'P1');
+    if (ctrl === 'left') return seat === 'P2' || !isSeatOnline(room, team, 'P2');
+    if (ctrl === 'right') return seat === 'P3' || !isSeatOnline(room, team, 'P3');
+    if (ctrl === 'reverse') return seat === 'P4' || !isSeatOnline(room, team, 'P4');
+    if (ctrl === 'brake') return seat === 'P4' || !isSeatOnline(room, team, 'P4');
+    if (ctrl === 'gift') return seat === 'P4' || !isSeatOnline(room, team, 'P4');
     if (ctrl === 'jump') {
         if (seat === 'P2' || seat === 'P3') return true;
-        if (!team.members.P2 && !team.members.P3) return true;
+        if (!isSeatOnline(room, team, 'P2') && !isSeatOnline(room, team, 'P3')) return true;
         return false;
     }
     return false;
@@ -885,9 +893,9 @@ function recomputeTeamInputs(room, team) {
     CTRL_KEYS.forEach(k => { team.inputs[k] = false; });
     for (const [cidStr, inp] of Object.entries(team.memberInputs)) {
         const p = room.players.get(Number(cidStr));
-        if (!p || p.teamId !== team.id) continue;
+        if (!p || p.teamId !== team.id || !p.ws || p.ws.readyState !== 1) continue;
         CTRL_KEYS.forEach(k => {
-            if (inp[k] && canPlayerControlTeam(team, p.seat, k)) {
+            if (inp[k] && canPlayerControlTeam(room, team, p.seat, k)) {
                 team.inputs[k] = true;
             }
         });
@@ -1093,6 +1101,17 @@ function stopRaceToLobby(room) {
     room.fallingStars = [];
     room.saboteurHazards = [];
     room.giftProjectiles = [];
+    // 경기 종료 후 대기실 복귀 시 끝까지 미접속 상태인 유령 플레이어 자동 정리
+    for (const [pid, p] of Array.from(room.players.entries())) {
+        if (!p.ws || p.ws.readyState !== 1) {
+            if (p.disconnectTimer) {
+                clearTimeout(p.disconnectTimer);
+                p.disconnectTimer = null;
+            }
+            removePlayerFromCurrentAssignment(room, p);
+            room.players.delete(pid);
+        }
+    }
     cleanupEmptyTeams(room);
     broadcastLobby(room);
     broadcastRoom(room, { type: 'returnLobby' });
@@ -1188,7 +1207,7 @@ function handleTeamGiftThrow(room, player) {
     if (room.phase !== 'playing' || player.role !== 'racer' || !player.teamId) return;
     const team = room.teams.get(player.teamId);
     if (!team || team.finished) return;
-    if (!canPlayerControlTeam(team, player.seat, 'gift')) return;
+    if (!canPlayerControlTeam(room, team, player.seat, 'gift')) return;
 
     const now = Date.now();
     if (now < (team.giftCooldownUntil || 0)) return;
@@ -2022,7 +2041,9 @@ const wss = new WebSocketServer({
         threshold: 256
     }
 });
-const RECONNECT_GRACE_MS = 35000;
+const LOBBY_GRACE_MS = 90000;
+const SPEC_GRACE_MS = 90000;
+const RACE_GRACE_MS = 300000;
 
 function clearAllRoomDisconnectTimers(room) {
     if (!room) return;
@@ -2051,17 +2072,17 @@ function destroyRoom(room, closeMsg) {
     rooms.delete(room.code);
 }
 
-// WebSocket + JSON 하트비트: 클라우드 프록시(Render/Cloudtype) 유휴 끊김 방지 & 모바일 순간 끊김 50초 여유 허용
+// WebSocket + JSON 하트비트: Render/클라우드 프록시 유휴 끊김 방지 & 반열림 소켓 신속 감지
 const wsHeartbeat = setInterval(() => {
     const now = Date.now();
     wss.clients.forEach(ws => {
-        if (now - (ws.lastSeenAt || now) > 50000) {
+        if (now - (ws.lastSeenAt || now) > 45000) {
             try { ws.terminate(); } catch (e) {}
             return;
         }
         try { ws.ping(); } catch (e) {}
     });
-}, 20000);
+}, 15000);
 
 wss.on('close', () => clearInterval(wsHeartbeat));
 
@@ -2112,7 +2133,7 @@ wss.on('connection', (ws) => {
                     if (room.spectator && room.spectator.id === cid && room.spectator.ws === null) {
                         destroyRoom(room, '관전자 연결이 끊겨 방이 종료되었습니다.');
                     }
-                }, RECONNECT_GRACE_MS);
+                }, SPEC_GRACE_MS);
             }
             return;
         }
@@ -2123,11 +2144,13 @@ wss.on('connection', (ws) => {
         if (p.ws && p.ws !== ws) return;
         p.ws = null;
 
-        // 재접속 대기 중 조작 키가 눌린 채로 고정되지 않도록 즉시 해제
+        // 재접속 대기 중 조작 키가 눌린 채로 고정되지 않도록 즉시 해제 & 빈 좌석 공용 대행 즉시 반영
         if (p.teamId) {
             const team = room.teams.get(p.teamId);
-            if (team && team.memberInputs[p.id]) {
-                team.memberInputs[p.id] = { accel: false, left: false, right: false, reverse: false, jump: false, brake: false };
+            if (team) {
+                if (team.memberInputs[p.id]) {
+                    team.memberInputs[p.id] = { accel: false, left: false, right: false, reverse: false, jump: false, brake: false };
+                }
                 recomputeTeamInputs(room, team);
             }
         }
@@ -2140,9 +2163,11 @@ wss.on('connection', (ws) => {
         if (immediate) {
             finalizePlayerRemoval(room, cid);
         } else {
+            const graceMs = room.phase === 'lobby' ? LOBBY_GRACE_MS : RACE_GRACE_MS;
+            broadcastLobby(room);
             p.disconnectTimer = setTimeout(() => {
                 finalizePlayerRemoval(room, cid);
-            }, RECONNECT_GRACE_MS);
+            }, graceMs);
         }
     };
 
@@ -2224,6 +2249,11 @@ wss.on('connection', (ws) => {
             clientId = found.id;
             currentRoom = room;
             isSpectator = false;
+            if (found.teamId) {
+                const team = room.teams.get(found.teamId);
+                if (team) recomputeTeamInputs(room, team);
+            }
+            broadcastLobby(room);
 
             safeSend(ws, {
                 type: 'resumed',
@@ -2287,6 +2317,52 @@ wss.on('connection', (ws) => {
                 safeSend(ws, { type: 'error', msg: '방을 찾을 수 없습니다 · 방 코드를 다시 확인하세요' });
                 return;
             }
+
+            // 같은 닉네임으로 끊겨 있는 자리가 있으면 새 유령을 만들지 않고 원래 팀·좌석 그대로 복귀!
+            let offlineMatch = null;
+            for (const p of room.players.values()) {
+                if (p.nickname === nickname && (!p.ws || p.ws.readyState !== 1)) {
+                    offlineMatch = p;
+                    break;
+                }
+            }
+            if (offlineMatch) {
+                handleDisconnect(true);
+                if (offlineMatch.disconnectTimer) {
+                    clearTimeout(offlineMatch.disconnectTimer);
+                    offlineMatch.disconnectTimer = null;
+                }
+                const reconnectToken = generateReconnectToken();
+                offlineMatch.ws = ws;
+                offlineMatch.reconnectToken = reconnectToken;
+                clientId = offlineMatch.id;
+                currentRoom = room;
+                isSpectator = false;
+                if (offlineMatch.teamId) {
+                    const team = room.teams.get(offlineMatch.teamId);
+                    if (team) recomputeTeamInputs(room, team);
+                }
+
+                safeSend(ws, {
+                    type: 'joined',
+                    clientId,
+                    roomCode: code,
+                    isSpectator: false,
+                    reconnectToken,
+                    recovered: true,
+                    map: getRoomMap(room)
+                });
+                broadcastLobby(room);
+                if (room.phase === 'playing' || room.phase === 'countdown') {
+                    safeSend(ws, {
+                        type: 'raceStart',
+                        countdownMs: room.phase === 'countdown' ? Math.max(0, room.raceStartedAt - Date.now()) : 0,
+                        map: getRoomMap(room)
+                    });
+                }
+                return;
+            }
+
             if (room.players.size >= MAX_PLAYERS) {
                 safeSend(ws, { type: 'error', msg: `방 정원(최대 ${MAX_PLAYERS}명)이 가득 찼습니다` });
                 return;
@@ -2394,6 +2470,25 @@ wss.on('connection', (ws) => {
                 finishRace(currentRoom, ranked);
             } else if (msg.type === 'returnLobby') {
                 stopRaceToLobby(currentRoom);
+            } else if (msg.type === 'kickPlayer' && currentRoom.phase === 'lobby') {
+                const pid = Number(msg.playerId);
+                const target = currentRoom.players.get(pid);
+                if (!target) return;
+                if (target.disconnectTimer) {
+                    clearTimeout(target.disconnectTimer);
+                    target.disconnectTimer = null;
+                }
+                const targetWs = target.ws;
+                target.ws = null;
+                removePlayerFromCurrentAssignment(currentRoom, target);
+                currentRoom.players.delete(pid);
+                cleanupEmptyTeams(currentRoom);
+                if (targetWs && targetWs.readyState === 1) {
+                    safeSend(targetWs, { type: 'kicked', msg: '관전자가 방에서 내보냈습니다.' });
+                    try { targetWs.close(); } catch (e) {}
+                }
+                broadcastLobby(currentRoom);
+                broadcastRoom(currentRoom, { type: 'toast', tone: 'danger', msg: `${target.nickname}님을 내보냈습니다` });
             } else if (msg.type === 'closeRoom') {
                 const room = currentRoom;
                 currentRoom = null;
@@ -2411,7 +2506,7 @@ wss.on('connection', (ws) => {
             if (currentRoom.phase !== 'playing' || player.role !== 'racer' || !player.teamId) return;
             const team = currentRoom.teams.get(player.teamId);
             if (!team || !CTRL_KEYS.includes(msg.ctrl)) return;
-            if (!canPlayerControlTeam(team, player.seat, msg.ctrl)) return;
+            if (!canPlayerControlTeam(currentRoom, team, player.seat, msg.ctrl)) return;
 
             if (!team.memberInputs[player.id]) {
                 team.memberInputs[player.id] = { accel: false, left: false, right: false, reverse: false, jump: false, brake: false };
